@@ -5,11 +5,28 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
+  const base = './';
+
   return {
-    base: './',
+    // Use relative URLs so assets load from the repository subpath on Pages.
+    base,
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'fix-public-asset-urls-for-pages',
+        apply: 'build',
+        generateBundle(_options, bundle) {
+          for (const output of Object.values(bundle)) {
+            if (output.type === 'chunk') {
+              output.code = output.code.replaceAll(
+                '/assets/aistudio/',
+                `${base}assets/aistudio/`
+              );
+            }
+          }
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
