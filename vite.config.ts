@@ -5,26 +5,20 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
-  const base = './';
-
   return {
-    // Use relative URLs so assets load from the repository subpath on Pages.
-    base,
+    // GitHub Pages repository subpath.
+    base: '/abay/',
     plugins: [
       react(),
       tailwindcss(),
       {
         name: 'fix-public-asset-urls-for-pages',
         apply: 'build',
-        generateBundle(_options, bundle) {
-          for (const output of Object.values(bundle)) {
-            if (output.type === 'chunk') {
-              output.code = output.code.replaceAll(
-                '/assets/aistudio/',
-                `${base}assets/aistudio/`
-              );
-            }
-          }
+        transform(code) {
+          return code.replaceAll(
+            '/assets/aistudio/',
+            '/abay/assets/aistudio/'
+          );
         },
       },
       // Copies src/assets into dist/ so root-relative URLs like
@@ -60,10 +54,7 @@ export default defineConfig(() => {
       },
     },
     server: {
-      // HMR is disabled in AI Studio via DISABLE_HMR env var.
-      // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',
-      // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
     },
   };
