@@ -28,12 +28,30 @@ import {
   AirlineCode,
   BankAccount,
   BookingRecord,
-  ChatMessage,
   ChatThread,
   LatestCheapTicket,
   SiteConfig,
 } from '../types/flight';
 import { fileToChatImageDataUrl } from '../utils/imageUpload';
+import { supabase } from '../lib/supabase';
+import {
+  BookingRow,
+  MessageRow,
+  ThreadRow,
+  adminSignIn,
+  adminSignOut,
+  checkIsAdmin,
+  loadDashboard,
+  mapBooking,
+  mapMessage,
+  mapThread,
+  markThreadRead,
+  saveSiteConfig,
+  sendAdminMessage,
+  setThreadStatus,
+  updateBookingStatus,
+} from '../lib/adminApi';
+import { joinPresence } from '../lib/customerApi';
 
 interface AdminPageProps {
   onNavigateHome: () => void;
@@ -65,13 +83,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   onNavigateHome,
   onConfigSaved,
 }) => {
-  // Token kept strictly in React state memory (never localStorage/sessionStorage)
+  // Holds the Supabase user id once the user is signed in AND is a registered admin.
   const [token, setToken] = useState<string | null>(null);
   const [checkingStatus, setCheckingStatus] = useState(true);
-  const [requiresSetup, setRequiresSetup] = useState(false);
 
+  const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
-  const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
   const [authError, setAuthError] = useState('');
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
@@ -100,7 +117,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [savingConfig, setSavingConfig] = useState(false);
   const [configToast, setConfigToast] = useState('');
 
-  const wsRef = useRef<WebSocket | null>(null);
   const selectedSessionRef = useRef<string | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const adminFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -109,199 +125,117 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     selectedSessionRef.current = selectedSessionId;
   }, [selectedSessionId]);
 
+  // Restore an existing Supabase session (if any) and verify admin rights.
   useEffect(() => {
     let active = true;
-    fetch('/api/admin/status')
-      .then((res) => res.json())
-      .then((data: { requiresSetup?: boolean }) => {
-        if (!active) return;
-        setRequiresSetup(Boolean(data.requiresSetup));
-      })
-      .catch(() => {})
-      .finally(() => {
+    (async () => {
+      try {
+        const { data } = await supabase.auth.getSession();
+        if (data.session && (await checkIsAdmin())) {
+          if (active) setToken(data.session.user.id);
+        }
+      } catch {
+        // not signed in or migrations missing – show the login form
+      } finally {
         if (active) setCheckingStatus(false);
-      });
+      }
+    })();
+    const { data: sub } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_OUT') setToken(null);
+    });
     return () => {
       active = false;
+      sub.subscription.unsubscribe();
     };
   }, []);
 
-  // Fetch initial dashboard data & connect WebSocket once authenticated
+  // Load dashboard data and subscribe to Supabase Realtime once authenticated
   useEffect(() => {
     if (!token) return;
     let active = true;
-    let reconnectTimer: number | null = null;
-    let attempt = 0;
 
-    fetch('/api/admin/dashboard', {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-      .then(async (res) => {
-        if (res.status === 401) {
-          setToken(null);
-          return null;
+    loadDashboard()
+      .then((data) => {
+        if (!active) return;
+        setSiteConfigForm(data.siteConfig);
+        setBookings(data.bookings);
+        setThreads(data.threads);
+        if (!selectedSessionRef.current && data.threads.length > 0) {
+          setSelectedSessionId(data.threads[0].sessionId);
         }
-        return res.json();
       })
-      .then(
-        (
-          data: {
-            siteConfig?: SiteConfig;
-            bookings?: BookingRecord[];
-            threads?: ChatThread[];
-            onlineSessionIds?: string[];
-          } | null
-        ) => {
-          if (!active || !data) return;
-          if (data.siteConfig) setSiteConfigForm(data.siteConfig);
-          if (Array.isArray(data.bookings)) setBookings(data.bookings);
-          if (Array.isArray(data.threads)) {
-            setThreads(data.threads);
-            if (!selectedSessionRef.current && data.threads.length > 0) {
-              setSelectedSessionId(data.threads[0].sessionId);
-            }
-          }
-          if (Array.isArray(data.onlineSessionIds)) {
-            setOnlineSessionIds(data.onlineSessionIds);
+      .catch((err) => {
+        if (!active) return;
+        setAuthError(
+          'Không tải được dữ liệu: ' + (err instanceof Error ? err.message : String(err))
+        );
+      });
+
+    const channel = supabase
+      .channel('admin-dashboard')
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'chat_messages' },
+        (payload) => {
+          const msg = mapMessage(payload.new as MessageRow);
+          setThreads((prev) =>
+            prev
+              .map((t) =>
+                t.sessionId === msg.sessionId && !t.messages.some((m) => m.id === msg.id)
+                  ? { ...t, messages: [...t.messages, msg], lastActivityAt: msg.timestamp }
+                  : t
+              )
+              .sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt))
+          );
+          if (msg.sender === 'customer' && selectedSessionRef.current === msg.sessionId) {
+            void markThreadRead(msg.sessionId);
           }
         }
       )
-      .catch(() => {});
-
-    const connectWs = () => {
-      if (!active) return;
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        if (!active) return;
-        attempt = 0;
-        setWsConnected(true);
-        ws.send(JSON.stringify({ type: 'admin:auth', token }));
-      };
-
-      ws.onmessage = (event) => {
-        if (!active) return;
-        try {
-          const payload = JSON.parse(event.data as string) as {
-            type: string;
-            threads?: ChatThread[];
-            thread?: ChatThread;
-            message?: ChatMessage;
-            bookings?: BookingRecord[];
-            booking?: BookingRecord;
-            onlineSessionIds?: string[];
-            sessionId?: string;
-            customerOnline?: boolean;
-            siteConfig?: SiteConfig;
-          };
-
-          if (payload.type === 'admin:auth_error') {
-            setToken(null);
-            setAuthError('Phiên đăng nhập quản trị đã hết hạn, vui lòng đăng nhập lại.');
-            return;
-          }
-
-          if (payload.type === 'admin:init') {
-            if (Array.isArray(payload.threads)) {
-              setThreads(payload.threads);
-              if (!selectedSessionRef.current && payload.threads.length > 0) {
-                setSelectedSessionId(payload.threads[0].sessionId);
-              }
-            }
-            if (Array.isArray(payload.bookings)) {
-              setBookings(payload.bookings);
-            }
-            if (Array.isArray(payload.onlineSessionIds)) {
-              setOnlineSessionIds(payload.onlineSessionIds);
-            }
-          } else if (payload.type === 'chat:message' && payload.thread) {
-            const updatedThread = payload.thread;
-            setThreads((prev) => {
-              const others = prev.filter((t) => t.sessionId !== updatedThread.sessionId);
-              return [updatedThread, ...others].sort((a, b) =>
-                b.lastActivityAt.localeCompare(a.lastActivityAt)
-              );
-            });
-            if (
-              selectedSessionRef.current === updatedThread.sessionId &&
-              payload.message?.sender === 'customer'
-            ) {
-              ws.send(
-                JSON.stringify({
-                  type: 'admin:mark_read',
-                  sessionId: updatedThread.sessionId,
-                })
-              );
-            }
-          } else if (payload.type === 'chat:presence' && payload.sessionId) {
-            const sid = payload.sessionId;
-            setOnlineSessionIds((prev) => {
-              if (payload.customerOnline) {
-                return prev.includes(sid) ? prev : [...prev, sid];
-              }
-              return prev.filter((id) => id !== sid);
-            });
-            if (payload.thread) {
-              const incomingThread = payload.thread;
-              setThreads((prev) => {
-                const exists = prev.some((t) => t.sessionId === incomingThread.sessionId);
-                if (!exists) {
-                  return [incomingThread, ...prev];
-                }
-                return prev.map((t) =>
-                  t.sessionId === incomingThread.sessionId ? incomingThread : t
-                );
-              });
-              if (!selectedSessionRef.current) {
-                setSelectedSessionId(incomingThread.sessionId);
-              }
-            }
-          } else if (payload.type === 'chat:thread_updated' && payload.thread) {
-            const updated = payload.thread;
-            setThreads((prev) =>
-              prev.map((t) => (t.sessionId === updated.sessionId ? updated : t))
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'chat_threads' },
+        (payload) => {
+          if (payload.eventType === 'DELETE') return;
+          const row = payload.new as ThreadRow;
+          setThreads((prev) => {
+            const existing = prev.find((t) => t.sessionId === row.session_id);
+            const next = mapThread(row, existing?.messages ?? []);
+            const others = prev.filter((t) => t.sessionId !== row.session_id);
+            return [next, ...others].sort((a, b) =>
+              b.lastActivityAt.localeCompare(a.lastActivityAt)
             );
-          } else if (payload.type === 'booking:created' && payload.booking) {
-            const created = payload.booking;
-            setBookings((prev) => [
-              created,
-              ...prev.filter((b) => b.bookingCode !== created.bookingCode),
-            ]);
-          } else if (payload.type === 'booking:updated' && payload.booking) {
-            const updated = payload.booking;
-            setBookings((prev) =>
-              prev.map((b) => (b.bookingCode === updated.bookingCode ? updated : b))
-            );
-          } else if (payload.type === 'config:updated' && payload.siteConfig) {
-            setSiteConfigForm(payload.siteConfig);
-          }
-        } catch {
-          // ignore malformed events
+          });
+          if (!selectedSessionRef.current) setSelectedSessionId(row.session_id);
         }
-      };
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'bookings' },
+        (payload) => {
+          if (payload.eventType === 'DELETE') return;
+          const booking = mapBooking(payload.new as BookingRow);
+          setBookings((prev) => [
+            booking,
+            ...prev.filter((b) => b.bookingCode !== booking.bookingCode),
+          ].sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+        }
+      )
+      .subscribe((status) => {
+        if (active) setWsConnected(status === 'SUBSCRIBED');
+      });
 
-      ws.onclose = () => {
-        if (!active) return;
-        setWsConnected(false);
-        wsRef.current = null;
-        const delay = Math.min(1000 * Math.pow(2, attempt), 10000);
-        attempt += 1;
-        reconnectTimer = window.setTimeout(connectWs, delay);
-      };
-
-      ws.onerror = () => {
-        ws.close();
-      };
-    };
-
-    connectWs();
+    const leavePresence = joinPresence({ role: 'admin' }, (states) => {
+      setOnlineSessionIds(
+        states.filter((s) => s.role === 'customer' && s.sessionId).map((s) => s.sessionId!)
+      );
+    });
 
     return () => {
       active = false;
-      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
-      wsRef.current?.close();
+      setWsConnected(false);
+      leavePresence();
+      void supabase.removeChannel(channel);
     };
   }, [token]);
 
@@ -350,36 +284,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError('');
-    if (requiresSetup) {
-      if (passwordInput.trim().length < 6) {
-        setAuthError('Mật khẩu quản trị phải có tối thiểu 6 ký tự.');
-        return;
-      }
-      if (passwordInput !== confirmPasswordInput) {
-        setAuthError('Mật khẩu xác nhận không khớp.');
-        return;
-      }
-    }
-
     setAuthSubmitting(true);
     try {
-      const endpoint = requiresSetup ? '/api/admin/setup' : '/api/admin/login';
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password: passwordInput }),
-      });
-      const data = (await res.json()) as { token?: string; error?: string };
-      if (!res.ok || !data.token) {
-        setAuthError(data.error || 'Không thể đăng nhập quản trị.');
-        return;
-      }
-      setRequiresSetup(false);
+      await adminSignIn(emailInput.trim(), passwordInput);
+      const { data } = await supabase.auth.getSession();
       setPasswordInput('');
-      setConfirmPasswordInput('');
-      setToken(data.token);
-    } catch {
-      setAuthError('Không thể kết nối máy chủ.');
+      setToken(data.session?.user.id ?? null);
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Không thể đăng nhập quản trị.');
     } finally {
       setAuthSubmitting(false);
     }
@@ -388,20 +300,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const handleSelectThread = (thread: ChatThread) => {
     setSelectedSessionId(thread.sessionId);
     if (thread.unreadByAdmin > 0) {
-      if (wsRef.current?.readyState === WebSocket.OPEN) {
-        wsRef.current.send(
-          JSON.stringify({ type: 'admin:mark_read', sessionId: thread.sessionId })
-        );
-      } else if (token) {
-        fetch(`/api/admin/chat/${encodeURIComponent(thread.sessionId)}`, {
-          method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ markRead: true }),
-        }).catch(() => {});
-      }
+      setThreads((prev) =>
+        prev.map((t) => (t.sessionId === thread.sessionId ? { ...t, unreadByAdmin: 0 } : t))
+      );
+      void markThreadRead(thread.sessionId);
     }
   };
 
@@ -438,47 +340,34 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     void handleSelectAdminImage(file);
   };
 
-  const handleSendReply = (textToSend: string, imageDataUrl?: string | null) => {
+  const handleSendReply = async (textToSend: string, imageDataUrl?: string | null) => {
     const text = textToSend.trim();
     const img = imageDataUrl || undefined;
     if ((!text && !img) || !selectedSessionId) return;
-    const ws = wsRef.current;
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
-
-    const clientMsgId = `a_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    ws.send(
-      JSON.stringify({
-        type: 'admin:message',
-        sessionId: selectedSessionId,
-        text,
-        imageDataUrl: img,
-        clientMsgId,
-      })
-    );
+    const sessionId = selectedSessionId;
     setReplyDraft('');
     setPendingAdminImage(null);
     setAdminImageError('');
+    try {
+      await sendAdminMessage(sessionId, text, img);
+    } catch (err) {
+      setReplyDraft(text);
+      setAdminImageError(
+        'Gửi tin nhắn thất bại: ' + (err instanceof Error ? err.message : String(err))
+      );
+    }
   };
 
   const handleToggleThreadStatus = async (thread: ChatThread) => {
     if (!token) return;
     const nextStatus = thread.status === 'open' ? 'resolved' : 'open';
     try {
-      const res = await fetch(
-        `/api/admin/chat/${encodeURIComponent(thread.sessionId)}`,
-        {
-          method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ status: nextStatus, markRead: true }),
-        }
-      );
-      if (res.ok) {
-        const updated = (await res.json()) as ChatThread;
+      const row = await setThreadStatus(thread.sessionId, nextStatus);
+      if (row) {
         setThreads((prev) =>
-          prev.map((t) => (t.sessionId === updated.sessionId ? updated : t))
+          prev.map((t) =>
+            t.sessionId === row.session_id ? mapThread(row, t.messages) : t
+          )
         );
       }
     } catch {
@@ -492,19 +381,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   ) => {
     if (!token) return;
     try {
-      const res = await fetch(
-        `/api/admin/bookings/${encodeURIComponent(bookingCode)}`,
-        {
-          method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ status: nextStatus }),
-        }
-      );
-      if (res.ok) {
-        const updated = (await res.json()) as BookingRecord;
+      const updated = await updateBookingStatus(bookingCode, nextStatus);
+      if (updated) {
         setBookings((prev) =>
           prev.map((b) => (b.bookingCode === updated.bookingCode ? updated : b))
         );
@@ -520,28 +398,18 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setSavingConfig(true);
     setConfigToast('');
     try {
-      const res = await fetch('/api/admin/config', {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          ...siteConfigForm,
-          bankAccounts: activeBankAccounts,
-        }),
+      const updated = await saveSiteConfig({
+        ...siteConfigForm,
+        bankAccounts: activeBankAccounts,
       });
-      if (res.ok) {
-        const updated = (await res.json()) as SiteConfig;
-        setSiteConfigForm(updated);
-        onConfigSaved?.(updated);
-        setConfigToast('Đã lưu và đồng bộ thay đổi lên trang chủ thành công.');
-        window.setTimeout(() => setConfigToast(''), 4000);
-      } else {
-        setConfigToast('Không thể lưu cấu hình. Vui lòng kiểm tra lại.');
-      }
-    } catch {
-      setConfigToast('Lỗi kết nối máy chủ khi lưu cấu hình.');
+      setSiteConfigForm(updated);
+      onConfigSaved?.(updated);
+      setConfigToast('Đã lưu và đồng bộ thay đổi lên trang chủ thành công.');
+      window.setTimeout(() => setConfigToast(''), 4000);
+    } catch (err) {
+      setConfigToast(
+        'Không thể lưu cấu hình: ' + (err instanceof Error ? err.message : String(err))
+      );
     } finally {
       setSavingConfig(false);
     }
@@ -649,11 +517,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               <div className="text-xs uppercase tracking-wider text-blue-200 font-semibold">
                 ABAY.vn Console
               </div>
-              <h1 className="text-lg font-extrabold mt-0.5">
-                {requiresSetup
-                  ? 'Thiết lập mật khẩu Quản trị'
-                  : 'Đăng nhập Trang Quản trị viên'}
-              </h1>
+              <h1 className="text-lg font-extrabold mt-0.5">Đăng nhập Trang Quản trị viên</h1>
             </div>
             <Lock className="w-7 h-7 text-amber-300 shrink-0" />
           </div>
@@ -661,22 +525,35 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           <form onSubmit={handleAuthSubmit} className="p-6 space-y-4 text-sm">
             {checkingStatus ? (
               <div className="text-center py-4 text-xs text-slate-500">
-                Đang kiểm tra trạng thái hệ thống...
+                Đang kiểm tra phiên đăng nhập...
               </div>
             ) : (
               <>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  {requiresSetup
-                    ? 'Đây là lần truy cập đầu tiên. Vui lòng tạo mật khẩu quản trị (tối thiểu 6 ký tự) để bảo vệ trang quản lý và khung chat.'
-                    : 'Nhập mật khẩu quản trị viên để trả lời chat trực tuyến với khách hàng và quản lý nội dung website.'}
+                  Đăng nhập bằng tài khoản quản trị (Supabase Auth) để trả lời chat với khách hàng
+                  và quản lý nội dung website.
                 </p>
 
                 <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Email *</label>
+                  <input
+                    type="email"
+                    autoComplete="username"
+                    value={emailInput}
+                    onChange={(e) => setEmailInput(e.target.value)}
+                    placeholder="admin@abay.vn"
+                    className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:border-[#0c4da2]"
+                    required
+                  />
+                </div>
+
+                <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Mật khẩu quản trị *
+                    Mật khẩu *
                   </label>
                   <input
                     type="password"
+                    autoComplete="current-password"
                     value={passwordInput}
                     onChange={(e) => setPasswordInput(e.target.value)}
                     placeholder="Nhập mật khẩu..."
@@ -684,22 +561,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     required
                   />
                 </div>
-
-                {requiresSetup && (
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Xác nhận mật khẩu *
-                    </label>
-                    <input
-                      type="password"
-                      value={confirmPasswordInput}
-                      onChange={(e) => setConfirmPasswordInput(e.target.value)}
-                      placeholder="Nhập lại mật khẩu..."
-                      className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:border-[#0c4da2]"
-                      required
-                    />
-                  </div>
-                )}
 
                 {authError && (
                   <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded px-3 py-2 font-medium">
@@ -712,18 +573,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   disabled={authSubmitting}
                   className="w-full py-2.5 rounded-md bg-[#0c4da2] hover:bg-[#0a3d82] disabled:opacity-60 text-white font-bold text-sm cursor-pointer transition-colors"
                 >
-                  {authSubmitting
-                    ? 'Đang xác thực...'
-                    : requiresSetup
-                      ? 'Lưu mật khẩu & Vào trang quản trị'
-                      : 'Đăng nhập'}
+                  {authSubmitting ? 'Đang xác thực...' : 'Đăng nhập'}
                 </button>
               </>
             )}
-
             <div className="pt-3 border-t border-slate-100 flex justify-between items-center text-xs">
               <a
-                href="/"
+                href={import.meta.env.BASE_URL}
                 onClick={(e) => {
                   e.preventDefault();
                   onNavigateHome();
@@ -758,7 +614,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               </div>
             </div>
             <a
-              href="/"
+              href={import.meta.env.BASE_URL}
               onClick={(e) => {
                 e.preventDefault();
                 onNavigateHome();
@@ -841,7 +697,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
           <div className="flex flex-col gap-2">
             <a
-              href="/"
+              href={import.meta.env.BASE_URL}
               onClick={(e) => {
                 e.preventDefault();
                 onNavigateHome();
@@ -855,7 +711,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             <button
               type="button"
               onClick={() => {
-                wsRef.current?.close();
+                void adminSignOut();
                 setToken(null);
               }}
               className="flex items-center gap-2 px-3 py-2 rounded-lg hover:bg-red-500/20 text-red-200 font-semibold transition-colors cursor-pointer text-left"
@@ -896,7 +752,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             <button
               type="button"
               onClick={() => {
-                wsRef.current?.close();
+                void adminSignOut();
                 setToken(null);
               }}
               className="lg:hidden text-red-600 font-semibold cursor-pointer"
@@ -1274,7 +1130,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             #{b.bookingCode}
                           </div>
                           <div className="text-[11px] text-slate-400 font-tabular">
-                            {b.createdAt}
+                            {formatDateTime(b.createdAt)}
                           </div>
                         </td>
                         <td className="px-4 py-3">

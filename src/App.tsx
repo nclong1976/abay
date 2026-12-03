@@ -20,6 +20,7 @@ import {
   SearchParams,
   SiteConfig,
 } from './types/flight';
+import { fetchSiteConfig } from './lib/customerApi';
 
 const STORAGE_KEY = 'abay_demo_bookings_v1';
 
@@ -62,9 +63,8 @@ export default function App() {
   });
 
   useEffect(() => {
-    fetch('/api/config')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: SiteConfig | null) => {
+    fetchSiteConfig()
+      .then((data) => {
         if (data && data.hotline) {
           setSiteConfig(data);
         }

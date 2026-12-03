@@ -12,11 +12,18 @@ import { DEFAULT_HOTLINE, formatVnd } from '../data/abayData';
 import {
   ChatMessage,
   ChatRedirectPayload,
-  ChatThread,
   Language,
   SiteConfig,
 } from '../types/flight';
 import { fileToChatImageDataUrl } from '../utils/imageUpload';
+import {
+  ensureThread,
+  fetchMessages,
+  joinPresence,
+  sendCustomerMessage,
+  subscribeMessages,
+  subscribeSiteConfig,
+} from '../lib/customerApi';
 
 interface CustomerChatWidgetProps {
   lang: Language;
@@ -30,6 +37,25 @@ interface CustomerChatWidgetProps {
 
 const SESSION_STORAGE_KEY = 'abay_chat_session_id_v1';
 const PROFILE_STORAGE_KEY = 'abay_chat_profile_v1';
+const STARTED_STORAGE_KEY = 'abay_chat_started_v1';
+
+function hasStartedChat(): boolean {
+  try {
+    return localStorage.getItem(STARTED_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function createSessionId(): string {
+  const created = `cust_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+  try {
+    localStorage.setItem(SESSION_STORAGE_KEY, created);
+  } catch {
+    // ignore storage errors
+  }
+  return created;
+}
 
 function getOrCreateSessionId(): string {
   try {
@@ -108,7 +134,9 @@ export const CustomerChatWidget: React.FC<CustomerChatWidgetProps> = ({
   onConfigUpdated,
 }) => {
   const isVi = lang === 'vi';
-  const [sessionId] = useState<string>(() => getOrCreateSessionId());
+  const [sessionId, setSessionId] = useState<string>(() => getOrCreateSessionId());
+  const [chatReady, setChatReady] = useState(true);
+  const [chatStarted, setChatStarted] = useState<boolean>(() => hasStartedChat());
   const initialProfile = loadSavedProfile();
 
   const [customerName, setCustomerName] = useState(initialProfile.name);
@@ -129,19 +157,10 @@ export const CustomerChatWidget: React.FC<CustomerChatWidgetProps> = ({
     null
   );
 
-  const wsRef = useRef<WebSocket | null>(null);
+  const threadReadyRef = useRef<Promise<string> | null>(null);
   const isOpenRef = useRef(isOpen);
   const profileRef = useRef({ name: customerName, phone: customerPhone });
   const onConfigUpdatedRef = useRef(onConfigUpdated);
-  const pendingQueueRef = useRef<
-    Array<{
-      clientMsgId: string;
-      text: string;
-      imageDataUrl?: string;
-      customerName: string;
-      customerPhone: string;
-    }>
-  >([]);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -172,128 +191,102 @@ export const CustomerChatWidget: React.FC<CustomerChatWidgetProps> = ({
     onConfigUpdatedRef.current = onConfigUpdated;
   }, [onConfigUpdated]);
 
-  const flushPendingMessages = (ws: WebSocket | null) => {
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    while (pendingQueueRef.current.length > 0) {
-      const next = pendingQueueRef.current.shift();
-      if (!next) break;
-      ws.send(
-        JSON.stringify({
-          type: 'customer:message',
-          sessionId,
-          text: next.text,
-          imageDataUrl: next.imageDataUrl,
-          customerName: next.customerName,
-          customerPhone: next.customerPhone,
-          clientMsgId: next.clientMsgId,
+  // Creates (or re-uses) the visitor's chat thread lazily, on first use.
+  const ensureReady = (): Promise<string> => {
+    if (!threadReadyRef.current) {
+      threadReadyRef.current = ensureThread(
+        sessionId,
+        profileRef.current.name.trim() || 'Khách hàng',
+        profileRef.current.phone.trim(),
+        createSessionId
+      )
+        .then((sid) => {
+          if (sid !== sessionId) setSessionId(sid);
+          setChatReady(true);
+          if (!chatStarted) {
+            try {
+              localStorage.setItem(STARTED_STORAGE_KEY, '1');
+            } catch {
+              // ignore storage errors
+            }
+            setChatStarted(true);
+          }
+          return sid;
         })
-      );
+        .catch((err) => {
+          threadReadyRef.current = null;
+          throw err;
+        });
     }
+    return threadReadyRef.current;
   };
 
+  // Load history + realtime subscription for this session
   useEffect(() => {
     let active = true;
-    let reconnectTimer: number | null = null;
-    let attempt = 0;
+    let unsubscribe: (() => void) | null = null;
+    // Only visitors who already chatted get a Supabase session/thread on page load.
+    if (!chatStarted) return;
 
-    // Fetch persisted history immediately as fallback before WS connects
-    fetch(`/api/chat/history?sessionId=${encodeURIComponent(sessionId)}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: { thread?: ChatThread | null; adminOnline?: boolean } | null) => {
-        if (!active || !data) return;
-        if (data.thread?.messages) {
-          setMessages(data.thread.messages);
-        }
-        if (typeof data.adminOnline === 'boolean') {
-          setAdminOnline(data.adminOnline);
-        }
-      })
-      .catch(() => {});
-
-    const connect = () => {
-      if (!active) return;
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        if (!active) return;
-        attempt = 0;
-        setWsConnected(true);
-        ws.send(
-          JSON.stringify({
-            type: 'customer:join',
-            sessionId,
-            customerName: profileRef.current.name.trim() || 'Khách hàng',
-            customerPhone: profileRef.current.phone.trim(),
-          })
-        );
-        flushPendingMessages(ws);
-      };
-
-      ws.onmessage = (event) => {
-        if (!active) return;
-        try {
-          const payload = JSON.parse(event.data as string) as {
-            type: string;
-            thread?: ChatThread;
-            message?: ChatMessage;
-            adminOnline?: boolean;
-            siteConfig?: SiteConfig;
-          };
-
-          if (payload.type === 'chat:init') {
-            if (payload.thread?.messages) {
-              setMessages(payload.thread.messages);
-            }
-            if (typeof payload.adminOnline === 'boolean') {
-              setAdminOnline(payload.adminOnline);
-            }
-          } else if (payload.type === 'admin:presence') {
-            if (typeof payload.adminOnline === 'boolean') {
-              setAdminOnline(payload.adminOnline);
-            }
-          } else if (payload.type === 'chat:message' && payload.message) {
-            const incoming = payload.message;
-            setMessages((prev) => {
-              if (prev.some((m) => m.id === incoming.id)) return prev;
-              return [...prev, incoming];
-            });
+    ensureReady()
+      .then(async (sid) => {
+        if (!active || sid !== sessionId) return;
+        const history = await fetchMessages(sid);
+        if (active) setMessages(history);
+        unsubscribe = subscribeMessages(
+          sid,
+          (incoming) => {
+            setMessages((prev) =>
+              prev.some((m) => m.id === incoming.id) ? prev : [...prev, incoming]
+            );
             if (incoming.sender === 'admin' && !isOpenRef.current) {
               setUnreadCount((c) => c + 1);
             }
-          } else if (payload.type === 'config:updated' && payload.siteConfig) {
-            onConfigUpdatedRef.current?.(payload.siteConfig);
+          },
+          (connected) => {
+            if (active) setWsConnected(connected);
           }
-        } catch {
-          // ignore malformed messages
+        );
+      })
+      .catch((err) => {
+        if (active) {
+          setImageError(
+            (isVi ? 'Chưa kết nối được chat: ' : 'Chat unavailable: ') +
+              (err instanceof Error ? err.message : String(err))
+          );
         }
-      };
-
-      ws.onclose = () => {
-        if (!active) return;
-        setWsConnected(false);
-        wsRef.current = null;
-        const delay = Math.min(1000 * Math.pow(2, attempt), 10000);
-        attempt += 1;
-        reconnectTimer = window.setTimeout(connect, delay);
-      };
-
-      ws.onerror = () => {
-        ws.close();
-      };
-    };
-
-    connect();
+      });
 
     return () => {
       active = false;
-      if (reconnectTimer !== null) {
-        window.clearTimeout(reconnectTimer);
-      }
-      wsRef.current?.close();
+      unsubscribe?.();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionId, chatStarted]);
+
+  // Presence: is an admin online?
+  useEffect(() => {
+    return joinPresence({ role: 'customer', sessionId }, (states) => {
+      setAdminOnline(states.some((s) => s.role === 'admin'));
+    });
   }, [sessionId]);
+
+  // Live site config updates
+  useEffect(() => {
+    return subscribeSiteConfig((cfg) => onConfigUpdatedRef.current?.(cfg));
+  }, []);
+
+  const postMessage = async (text: string, imageDataUrl?: string, id?: string) => {
+    const sid = await ensureReady();
+    const msg = await sendCustomerMessage(
+      sid,
+      id ?? `c_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      profileRef.current.name.trim() || 'Khách hàng',
+      text,
+      imageDataUrl
+    );
+    setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
+  };
 
   // Handle automatic payment redirect into live admin chat
   useEffect(() => {
@@ -302,43 +295,19 @@ export const CustomerChatWidget: React.FC<CustomerChatWidgetProps> = ({
 
     setCustomerName(booking.contactName);
     setCustomerPhone(booking.contactPhone);
+    profileRef.current = { name: booking.contactName, phone: booking.contactPhone };
     setShowProfileBar(false);
     setActiveOrderBanner(pendingPaymentChat);
 
-    const clientMsgId = `pay_${booking.bookingCode}`;
     const text = buildPaymentChatMessage(pendingPaymentChat);
-    const ws = wsRef.current;
-
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(
-        JSON.stringify({
-          type: 'customer:join',
-          sessionId,
-          customerName: booking.contactName,
-          customerPhone: booking.contactPhone,
-        })
-      );
-      ws.send(
-        JSON.stringify({
-          type: 'customer:message',
-          sessionId,
-          text,
-          customerName: booking.contactName,
-          customerPhone: booking.contactPhone,
-          clientMsgId,
-        })
-      );
-    } else {
-      pendingQueueRef.current.push({
-        clientMsgId,
-        text,
-        customerName: booking.contactName,
-        customerPhone: booking.contactPhone,
-      });
-    }
+    threadReadyRef.current = null; // refresh name/phone on the thread
+    postMessage(text, undefined, `pay_${booking.bookingCode}`).catch((err) =>
+      setImageError(err instanceof Error ? err.message : String(err))
+    );
 
     onConsumePendingPaymentChat?.();
-  }, [pendingPaymentChat, onConsumePendingPaymentChat, sessionId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingPaymentChat, onConsumePendingPaymentChat]);
 
   useEffect(() => {
     if (isOpen) {
@@ -347,17 +316,8 @@ export const CustomerChatWidget: React.FC<CustomerChatWidgetProps> = ({
   }, [messages, isOpen]);
 
   const syncProfileToServer = () => {
-    const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(
-        JSON.stringify({
-          type: 'customer:join',
-          sessionId,
-          customerName: customerName.trim() || 'Khách hàng',
-          customerPhone: customerPhone.trim(),
-        })
-      );
-    }
+    threadReadyRef.current = null;
+    void ensureReady().catch(() => {});
     setShowProfileBar(false);
   };
 
@@ -402,21 +362,13 @@ export const CustomerChatWidget: React.FC<CustomerChatWidgetProps> = ({
     const text = rawText.trim();
     const img = imageDataUrl || undefined;
     if (!text && !img) return;
-    const ws = wsRef.current;
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
-
-    const clientMsgId = `c_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    ws.send(
-      JSON.stringify({
-        type: 'customer:message',
-        sessionId,
-        text,
-        imageDataUrl: img,
-        customerName: customerName.trim() || 'Khách hàng',
-        customerPhone: customerPhone.trim(),
-        clientMsgId,
-      })
-    );
+    postMessage(text, img).catch((err) => {
+      setDraft(text);
+      setImageError(
+        (isVi ? 'Gửi tin nhắn thất bại: ' : 'Failed to send: ') +
+          (err instanceof Error ? err.message : String(err))
+      );
+    });
     setDraft('');
     setPendingImage(null);
     setImageError('');
@@ -579,7 +531,7 @@ export const CustomerChatWidget: React.FC<CustomerChatWidgetProps> = ({
                         key={q}
                         type="button"
                         onClick={() => sendMessageText(q)}
-                        disabled={!wsConnected}
+                        disabled={!chatReady}
                         className="text-left text-[11px] px-2.5 py-1.5 rounded border border-blue-200 bg-white hover:bg-blue-50 text-[#0c4da2] font-medium transition-colors cursor-pointer disabled:opacity-50"
                       >
                         {q}
@@ -693,7 +645,7 @@ export const CustomerChatWidget: React.FC<CustomerChatWidgetProps> = ({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              disabled={!wsConnected || processingImage}
+              disabled={!chatReady || processingImage}
               className="p-2 rounded-md border border-slate-300 bg-slate-50 hover:bg-blue-50 hover:border-[#0c4da2] text-[#0c4da2] disabled:opacity-50 transition-colors cursor-pointer shrink-0"
               title={isVi ? 'Gửi hình ảnh (ảnh chuyển khoản, CCCD...)' : 'Attach image'}
               aria-label="Gửi hình ảnh"
@@ -715,12 +667,12 @@ export const CustomerChatWidget: React.FC<CustomerChatWidgetProps> = ({
                     ? 'Đang kết nối máy chủ chat...'
                     : 'Connecting chat server...'
               }
-              disabled={!wsConnected}
+              disabled={!chatReady}
               className="flex-1 min-w-0 border border-slate-300 rounded-md px-3 py-2 text-xs focus:outline-none focus:border-[#0c4da2] disabled:bg-slate-50"
             />
             <button
               type="submit"
-              disabled={!wsConnected || (!draft.trim() && !pendingImage)}
+              disabled={!chatReady || (!draft.trim() && !pendingImage)}
               className="px-3 py-2 rounded-md bg-[#f58220] hover:bg-[#e84e0f] disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1 transition-colors cursor-pointer shrink-0"
               aria-label="Gửi tin nhắn"
             >

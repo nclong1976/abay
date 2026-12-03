@@ -5,7 +5,7 @@ import './index.css';
 createRoot(document.getElementById('admin-root')!).render(
   <AdminPage
     onNavigateHome={() => {
-      window.location.assign('/');
+      window.location.assign(import.meta.env.BASE_URL);
     }}
   />
 );

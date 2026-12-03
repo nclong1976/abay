@@ -1,8 +1,12 @@
 # Supabase setup for ABAY
 
 1. Create a Supabase project.
-2. Open **SQL Editor**, run `supabase/migrations/202612030001_initial.sql`.
-3. Open **Authentication → Users** and create the admin account.
+2. Open **SQL Editor** and run, in order:
+   - `supabase/migrations/202612030001_initial.sql`
+   - `supabase/migrations/202612030002_secure_chat_rls.sql`
+   - `supabase/migrations/202612030003_customer_functions.sql`
+   - In **Authentication → Sign In / Providers**, turn on **Allow anonymous sign-ins** (needed for the customer live chat).
+3. Open **Authentication → Users → Add user**, create the admin account (tick *Auto Confirm User*).
 4. In the same SQL Editor, register that account as an admin:
 
 ```sql
@@ -18,3 +22,6 @@ on conflict (user_id) do update set email = excluded.email;
 7. In Vercel set `base: '/'`; in GitHub Pages keep `base: '/abay/'`.
 
 The SQL migration enables RLS and Supabase Realtime. Public visitors can create bookings/chat data, and only emails registered in `public.admin_users` can update or manage it.
+
+The site runs fully static (GitHub Pages): no Express server is needed. `server.ts` is only kept for local legacy use.
+Admins sign in at `/abay/admin.html` with the Supabase email + password above. Do not test the customer chat in the same browser where an admin is signed in (the chat would use the admin session).

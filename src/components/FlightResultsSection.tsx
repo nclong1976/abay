@@ -31,6 +31,7 @@ import {
   SearchParams,
   SiteConfig,
 } from '../types/flight';
+import { createBooking } from '../lib/customerApi';
 
 interface FlightResultsSectionProps {
   visible: boolean;
@@ -265,23 +266,15 @@ export const FlightResultsSection: React.FC<FlightResultsSectionProps> = ({
 
     let savedRecord: BookingRecord | null = null;
     try {
-      const res = await fetch('/api/bookings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      if (res.ok) {
-        savedRecord = (await res.json()) as BookingRecord;
-      } else {
-        const errData = (await res.json().catch(() => null)) as { error?: string } | null;
-        if (res.status === 400 && errData?.error) {
-          setFormError(errData.error);
-          setIsSubmittingBooking(false);
-          return;
-        }
+      savedRecord = await createBooking(payload);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (/không hợp lệ/i.test(msg)) {
+        setFormError(msg);
+        setIsSubmittingBooking(false);
+        return;
       }
-    } catch {
-      // fallback below when server unreachable
+      // fallback below when Supabase is unreachable
     } finally {
       setIsSubmittingBooking(false);
     }

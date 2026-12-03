@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Check, Copy, MapPin, Phone, Search, X } from 'lucide-react';
 import { ASSETS, BANK_ACCOUNTS, DEFAULT_SITE_CONFIG, formatVnd } from '../data/abayData';
 import { BookingRecord, PromoBanner, SiteConfig } from '../types/flight';
+import { lookupBookings } from '../lib/customerApi';
 
 export type ActiveModalType =
   | null
@@ -48,11 +49,7 @@ export const InfoModals: React.FC<InfoModalsProps> = ({
     }
     const timer = window.setTimeout(async () => {
       try {
-        const res = await fetch(`/api/bookings/lookup?q=${encodeURIComponent(q)}`);
-        if (res.ok) {
-          const data = (await res.json()) as BookingRecord[];
-          setServerLookupResults(data);
-        }
+        setServerLookupResults(await lookupBookings(q));
       } catch {
         // ignore network errors
       }
