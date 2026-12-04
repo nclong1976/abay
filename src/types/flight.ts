@@ -94,6 +94,10 @@ export interface PassengerDetail {
   fullName: string;
   gender: 'Nam' | 'Nữ';
   type: 'Người lớn' | 'Trẻ em' | 'Em bé';
+  /** YYYY-MM-DD */
+  dateOfBirth?: string;
+  /** 'none' = carry-on only, otherwise extra checked kg ('15', '20', ...) */
+  baggage?: string;
 }
 
 export type PaymentMethodId = 'office' | 'qr' | 'ewallet' | 'payoo' | 'bank';
