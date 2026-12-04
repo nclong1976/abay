@@ -16,6 +16,7 @@ import {
   SiteConfig,
 } from '../types/flight';
 import { fileToChatImageDataUrl } from '../utils/imageUpload';
+import { describePassenger } from '../utils/passenger';
 import {
   ensureThread,
   fetchMessages,
@@ -111,6 +112,7 @@ function buildPaymentChatMessage(payload: ChatRedirectPayload): string {
   }
   lines.push(
     `• Khách hàng: ${booking.contactName} - SĐT: ${booking.contactPhone}`,
+    ...(booking.passengers ?? []).map((p, i) => `• Hành khách ${i + 1}: ${describePassenger(p)}`),
     `• Hình thức thanh toán: ${paymentMethodLabel}${bankInfoSummary ? ` (${bankInfoSummary})` : ''}`,
     `• Tổng số tiền: ${formatVnd(booking.totalAmount)}`,
     `Tôi muốn tiến hành thanh toán đơn vé này, nhờ Quản trị viên xác nhận giúp tôi ạ!`

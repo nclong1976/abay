@@ -33,6 +33,7 @@ import {
   SiteConfig,
 } from '../types/flight';
 import { fileToChatImageDataUrl } from '../utils/imageUpload';
+import { baggageLabel, formatDob } from '../utils/passenger';
 import { supabase } from '../lib/supabase';
 import {
   BookingRow,
@@ -1140,6 +1141,22 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           <div className="text-[11px] text-slate-500 font-tabular">
                             {b.contactPhone}
                           </div>
+                          {(b.passengers ?? []).length > 0 && (
+                            <ul className="mt-1.5 space-y-0.5 text-[11px] text-slate-600">
+                              {(b.passengers ?? []).map((p, i) => (
+                                <li key={i}>
+                                  <span className="font-semibold text-slate-800">
+                                    {i + 1}. {p.fullName}
+                                  </span>{' '}
+                                  ({p.type})
+                                  <div className="pl-3 text-slate-500 font-tabular">
+                                    NS: {p.dateOfBirth ? formatDob(p.dateOfBirth) : '—'} · Hành lý:{' '}
+                                    {baggageLabel(p.baggage)}
+                                  </div>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
                         </td>
                         <td className="px-4 py-3">
                           <div className="font-semibold">

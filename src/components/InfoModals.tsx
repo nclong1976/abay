@@ -3,6 +3,7 @@ import { Check, Copy, MapPin, Phone, Search, X } from 'lucide-react';
 import { ASSETS, BANK_ACCOUNTS, DEFAULT_SITE_CONFIG, formatVnd } from '../data/abayData';
 import { BookingRecord, PromoBanner, SiteConfig } from '../types/flight';
 import { lookupBookings } from '../lib/customerApi';
+import { baggageLabel, formatDob } from '../utils/passenger';
 
 export type ActiveModalType =
   | null
@@ -174,6 +175,17 @@ export const InfoModals: React.FC<InfoModalsProps> = ({
                         {b.outboundFlight.airlineName} ({b.outboundFlight.flightNumber}) ·{' '}
                         {b.search.departDate} · {b.outboundFlight.departTime}
                       </div>
+                      {(b.passengers ?? []).length > 0 && (
+                        <ul className="text-slate-600 space-y-0.5">
+                          {(b.passengers ?? []).map((p, i) => (
+                            <li key={i}>
+                              {i + 1}. <strong>{p.fullName}</strong> ({p.type})
+                              {p.dateOfBirth ? ` · NS: ${formatDob(p.dateOfBirth)}` : ''}
+                              {p.baggage ? ` · Hành lý: ${baggageLabel(p.baggage)}` : ''}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
                       <div className="flex justify-between pt-1.5 border-t border-slate-200">
                         <span>
                           Liên hệ: {b.contactName} ({b.contactPhone})

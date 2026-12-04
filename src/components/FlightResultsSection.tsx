@@ -32,6 +32,7 @@ import {
   SiteConfig,
 } from '../types/flight';
 import { createBooking } from '../lib/customerApi';
+import { BAGGAGE_OPTIONS, validateDob } from '../utils/passenger';
 
 interface FlightResultsSectionProps {
   visible: boolean;
@@ -111,6 +112,8 @@ export const FlightResultsSection: React.FC<FlightResultsSectionProps> = ({
   const [selectedBankIndex, setSelectedBankIndex] = useState(0);
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const [passengerNames, setPassengerNames] = useState<string[]>([]);
+  const [passengerDobs, setPassengerDobs] = useState<string[]>([]);
+  const [passengerBaggage, setPassengerBaggage] = useState<string[]>([]);
   const [formError, setFormError] = useState('');
   const [isSubmittingBooking, setIsSubmittingBooking] = useState(false);
 
@@ -171,6 +174,8 @@ export const FlightResultsSection: React.FC<FlightResultsSectionProps> = ({
     setSelectedOutbound(outbound);
     setSelectedReturn(ret ?? null);
     setPassengerNames(Array.from({ length: totalPaxCount }, () => ''));
+    setPassengerDobs(Array.from({ length: totalPaxCount }, () => ''));
+    setPassengerBaggage(Array.from({ length: totalPaxCount }, () => 'none'));
     setFormError('');
     setCheckoutStep('passenger');
     setShowCheckout(true);
@@ -228,6 +233,19 @@ export const FlightResultsSection: React.FC<FlightResultsSectionProps> = ({
       setFormError('Vui lòng nhập họ tên cho tất cả hành khách.');
       return;
     }
+    const paxTypes = buildPassengerTypes();
+    for (let idx = 0; idx < paxTypes.length; idx++) {
+      const dobError = validateDob(
+        passengerDobs[idx] || '',
+        paxTypes[idx],
+        searchParams.departDate,
+        `Hành khách ${idx + 1}`
+      );
+      if (dobError) {
+        setFormError(dobError);
+        return;
+      }
+    }
     setFormError('');
     setCheckoutStep('payment');
   };
@@ -240,6 +258,8 @@ export const FlightResultsSection: React.FC<FlightResultsSectionProps> = ({
       fullName: (passengerNames[idx] || contactName).trim().toUpperCase(),
       gender: 'Nam',
       type,
+      dateOfBirth: passengerDobs[idx] || undefined,
+      baggage: type === 'Em bé' ? 'none' : passengerBaggage[idx] || 'none',
     }));
 
     const payload = {
@@ -672,27 +692,85 @@ export const FlightResultsSection: React.FC<FlightResultsSectionProps> = ({
                     <h4 className="font-bold text-slate-800 text-xs uppercase tracking-wide">
                       Thông tin hành khách (viết không dấu theo CCCD/Hộ chiếu)
                     </h4>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="space-y-2.5">
                       {buildPassengerTypes().map((paxType, idx) => (
-                        <div key={idx}>
-                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                            Hành khách {idx + 1} ({paxType}) *
-                          </label>
-                          <input
-                            type="text"
-                            placeholder="VD: NGUYEN VAN AN"
-                            value={passengerNames[idx] || ''}
-                            onChange={(e) => {
-                              const next = [...passengerNames];
-                              next[idx] = e.target.value;
-                              setPassengerNames(next);
-                            }}
-                            className="w-full border border-slate-300 rounded px-3 py-1.5 text-xs uppercase focus:outline-none focus:border-[#0c4da2]"
-                            required
-                          />
+                        <div
+                          key={idx}
+                          className="border border-slate-200 rounded-lg p-2.5 bg-slate-50/60"
+                        >
+                          <div className="text-[11px] font-bold text-[#0c4da2] mb-1.5">
+                            Hành khách {idx + 1} ({paxType})
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <div>
+                              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                Họ và tên *
+                              </label>
+                              <input
+                                type="text"
+                                placeholder="VD: NGUYEN VAN AN"
+                                value={passengerNames[idx] || ''}
+                                onChange={(e) => {
+                                  const next = [...passengerNames];
+                                  next[idx] = e.target.value;
+                                  setPassengerNames(next);
+                                }}
+                                className="w-full border border-slate-300 rounded px-3 py-1.5 text-xs uppercase bg-white focus:outline-none focus:border-[#0c4da2]"
+                                required
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                Ngày tháng năm sinh *
+                              </label>
+                              <input
+                                type="date"
+                                value={passengerDobs[idx] || ''}
+                                max={new Date().toISOString().slice(0, 10)}
+                                min="1900-01-01"
+                                onChange={(e) => {
+                                  const next = [...passengerDobs];
+                                  next[idx] = e.target.value;
+                                  setPassengerDobs(next);
+                                }}
+                                className="w-full border border-slate-300 rounded px-3 py-1.5 text-xs bg-white focus:outline-none focus:border-[#0c4da2]"
+                                required
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                Hành lý mang theo
+                              </label>
+                              {paxType === 'Em bé' ? (
+                                <div className="w-full border border-slate-200 rounded px-3 py-1.5 text-xs text-slate-500 bg-white">
+                                  Em bé không có hành lý ký gửi riêng
+                                </div>
+                              ) : (
+                                <select
+                                  value={passengerBaggage[idx] || 'none'}
+                                  onChange={(e) => {
+                                    const next = [...passengerBaggage];
+                                    next[idx] = e.target.value;
+                                    setPassengerBaggage(next);
+                                  }}
+                                  className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs bg-white focus:outline-none focus:border-[#0c4da2]"
+                                >
+                                  {BAGGAGE_OPTIONS.map((opt) => (
+                                    <option key={opt.id} value={opt.id}>
+                                      {opt.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                            </div>
+                          </div>
                         </div>
                       ))}
                     </div>
+                    <p className="text-[11px] text-slate-500">
+                      Hành lý ký gửi thêm áp dụng cho{isRoundTrip ? ' cả chiều đi và chiều về' : ' chuyến bay'}.
+                      Phí hành lý ký gửi (nếu có) chưa tính trong tổng tiền, nhân viên ABAY sẽ báo phí và xác nhận khi thanh toán.
+                    </p>
                   </div>
 
                   {/* Contact Info */}
