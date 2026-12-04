@@ -260,6 +260,18 @@ export default function App() {
         siteConfig={siteConfig}
         onClose={() => setActiveModal(null)}
         onApplyPromoRoute={handleApplyPromoRoute}
+        onBookingsRefreshed={(fresh) =>
+          setBookings((prev) => {
+            let changed = false;
+            const next = prev.map((b) => {
+              const f = fresh.find((x) => x.bookingCode === b.bookingCode);
+              if (!f || (f.status === b.status && f.totalAmount === b.totalAmount)) return b;
+              changed = true;
+              return { ...b, ...f };
+            });
+            return changed ? next : prev;
+          })
+        }
       />
 
       <CustomerChatWidget
