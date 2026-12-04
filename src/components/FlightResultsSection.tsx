@@ -31,7 +31,12 @@ import {
 } from '../types/flight';
 import { createBooking, newBookingCode } from '../lib/customerApi';
 import { VietQrPanel } from './VietQrPanel';
-import { BAGGAGE_OPTIONS, validateDob } from '../utils/passenger';
+import { validateDob } from '../utils/passenger';
+import {
+  BAGGAGE_PRICES_CHECKED_AT,
+  baggageFeeFor,
+  baggageOptionsForLeg,
+} from '../data/baggagePricing';
 
 interface FlightResultsSectionProps {
   visible: boolean;
@@ -88,6 +93,7 @@ export const FlightResultsSection: React.FC<FlightResultsSectionProps> = ({
   const [passengerNames, setPassengerNames] = useState<string[]>([]);
   const [passengerDobs, setPassengerDobs] = useState<string[]>([]);
   const [passengerBaggage, setPassengerBaggage] = useState<string[]>([]);
+  const [passengerBaggageReturn, setPassengerBaggageReturn] = useState<string[]>([]);
   const [formError, setFormError] = useState('');
   const [isSubmittingBooking, setIsSubmittingBooking] = useState(false);
   // Booking code shown as the transfer content before the booking is saved.
@@ -152,6 +158,7 @@ export const FlightResultsSection: React.FC<FlightResultsSectionProps> = ({
     setPassengerNames(Array.from({ length: totalPaxCount }, () => ''));
     setPassengerDobs(Array.from({ length: totalPaxCount }, () => ''));
     setPassengerBaggage(Array.from({ length: totalPaxCount }, () => 'none'));
+    setPassengerBaggageReturn(Array.from({ length: totalPaxCount }, () => 'none'));
     setFormError('');
     setCheckoutStep('passenger');
     setPendingBookingCode('');
@@ -230,6 +237,19 @@ export const FlightResultsSection: React.FC<FlightResultsSectionProps> = ({
       type,
       dateOfBirth: passengerDobs[idx] || undefined,
       baggage: type === 'Em bé' ? 'none' : passengerBaggage[idx] || 'none',
+      baggageFee:
+        type === 'Em bé'
+          ? 0
+          : baggageFeeFor(selectedOutbound, searchParams.departDate, passengerBaggage[idx]),
+      ...(selectedReturn && searchParams.returnDate
+        ? {
+            baggageReturn: type === 'Em bé' ? 'none' : passengerBaggageReturn[idx] || 'none',
+            baggageReturnFee:
+              type === 'Em bé'
+                ? 0
+                : baggageFeeFor(selectedReturn, searchParams.returnDate, passengerBaggageReturn[idx]),
+          }
+        : {}),
     }));
 
     const payload = {
@@ -241,7 +261,9 @@ export const FlightResultsSection: React.FC<FlightResultsSectionProps> = ({
       contactEmail: contactEmail.trim() || 'khachhang@abay.vn',
       passengers,
       paymentMethod,
-      totalAmount: calculateOrderTotal(selectedOutbound, selectedReturn),
+      totalAmount: currentTotalAmount,
+      baggageTotal,
+      baggageNeedsQuote,
     };
 
     const selectedMethodObj = PAYMENT_OPTIONS.find((p) => p.id === paymentMethod);
@@ -425,9 +447,35 @@ export const FlightResultsSection: React.FC<FlightResultsSectionProps> = ({
     );
   };
 
-  const currentTotalAmount = selectedOutbound
+  const paxTypesForBaggage = buildPassengerTypes();
+  const outboundBaggage = selectedOutbound
+    ? baggageOptionsForLeg(selectedOutbound, searchParams.departDate)
+    : null;
+  const returnBaggage =
+    selectedReturn && searchParams.returnDate
+      ? baggageOptionsForLeg(selectedReturn, searchParams.returnDate)
+      : null;
+  const baggageTotal = paxTypesForBaggage.reduce((sum, type, idx) => {
+    if (type === 'Em bé') return sum;
+    const out = selectedOutbound
+      ? baggageFeeFor(selectedOutbound, searchParams.departDate, passengerBaggage[idx])
+      : 0;
+    const ret =
+      selectedReturn && searchParams.returnDate
+        ? baggageFeeFor(selectedReturn, searchParams.returnDate, passengerBaggageReturn[idx])
+        : 0;
+    return sum + out + ret;
+  }, 0);
+  const baggageNeedsQuote = paxTypesForBaggage.some(
+    (type, idx) =>
+      type !== 'Em bé' &&
+      ((outboundBaggage?.quoted && (passengerBaggage[idx] || 'none') !== 'none') ||
+        (returnBaggage?.quoted && (passengerBaggageReturn[idx] || 'none') !== 'none'))
+  );
+  const flightsTotalAmount = selectedOutbound
     ? calculateOrderTotal(selectedOutbound, selectedReturn)
     : 0;
+  const currentTotalAmount = flightsTotalAmount + baggageTotal;
 
   return (
     <section
@@ -645,11 +693,23 @@ export const FlightResultsSection: React.FC<FlightResultsSectionProps> = ({
                     </span>
                   </div>
                 )}
-                <div className="flex items-center justify-between pt-2 border-t border-blue-200 text-sm">
+                {baggageTotal > 0 && (
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-blue-200 text-slate-700">
+                    <span>Vé máy bay ({totalPaxCount} hành khách, gồm thuế phí)</span>
+                    <span className="font-tabular font-semibold whitespace-nowrap">{formatVnd(flightsTotalAmount)}</span>
+                  </div>
+                )}
+                {baggageTotal > 0 && (
+                  <div className="flex items-center justify-between gap-2 text-slate-700">
+                    <span>Hành lý ký gửi mua thêm (gồm VAT)</span>
+                    <span className="font-tabular font-semibold whitespace-nowrap">{formatVnd(baggageTotal)}</span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-blue-200 text-sm">
                   <span className="font-semibold text-slate-700">
-                    Tổng cộng ({totalPaxCount} hành khách, đã gồm thuế phí):
+                    Tổng cộng ({totalPaxCount} hành khách, đã gồm thuế phí{baggageTotal > 0 ? ' và hành lý' : ''}):
                   </span>
-                  <span className="font-extrabold text-[#e84e0f] font-tabular">
+                  <span className="font-extrabold text-[#e84e0f] font-tabular whitespace-nowrap">
                     {formatVnd(currentTotalAmount)}
                   </span>
                 </div>
@@ -671,7 +731,7 @@ export const FlightResultsSection: React.FC<FlightResultsSectionProps> = ({
                           <div className="text-[11px] font-bold text-[#0c4da2] mb-1.5">
                             Hành khách {idx + 1} ({paxType})
                           </div>
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                             <div>
                               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                                 Họ và tên *
@@ -707,40 +767,79 @@ export const FlightResultsSection: React.FC<FlightResultsSectionProps> = ({
                                 required
                               />
                             </div>
-                            <div>
-                              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                                Hành lý mang theo
-                              </label>
-                              {paxType === 'Em bé' ? (
-                                <div className="w-full border border-slate-200 rounded px-3 py-1.5 text-xs text-slate-500 bg-white">
-                                  Em bé không có hành lý ký gửi riêng
-                                </div>
-                              ) : (
-                                <select
-                                  value={passengerBaggage[idx] || 'none'}
-                                  onChange={(e) => {
-                                    const next = [...passengerBaggage];
-                                    next[idx] = e.target.value;
-                                    setPassengerBaggage(next);
-                                  }}
-                                  className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs bg-white focus:outline-none focus:border-[#0c4da2]"
-                                >
-                                  {BAGGAGE_OPTIONS.map((opt) => (
-                                    <option key={opt.id} value={opt.id}>
-                                      {opt.label}
-                                    </option>
-                                  ))}
-                                </select>
-                              )}
-                            </div>
                           </div>
+                          {paxType === 'Em bé' ? (
+                            <p className="mt-2 text-[11px] text-slate-500">
+                              Hành lý mang theo: em bé đi kèm người lớn, không mua hành lý ký gửi riêng.
+                            </p>
+                          ) : (
+                            <div className={`mt-2 grid grid-cols-1 gap-2 ${returnBaggage ? 'sm:grid-cols-2' : ''}`}>
+                              {[
+                                {
+                                  key: 'out',
+                                  title: returnBaggage ? 'Hành lý chiều đi' : 'Hành lý ký gửi mua thêm',
+                                  info: outboundBaggage,
+                                  values: passengerBaggage,
+                                  setValues: setPassengerBaggage,
+                                },
+                                ...(returnBaggage
+                                  ? [
+                                      {
+                                        key: 'ret',
+                                        title: 'Hành lý chiều về',
+                                        info: returnBaggage,
+                                        values: passengerBaggageReturn,
+                                        setValues: setPassengerBaggageReturn,
+                                      },
+                                    ]
+                                  : []),
+                              ].map((leg) => (
+                                <label key={leg.key} className="block">
+                                  <span className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                    {leg.title}
+                                  </span>
+                                  <select
+                                    value={leg.values[idx] || 'none'}
+                                    onChange={(e) => {
+                                      const next = [...leg.values];
+                                      next[idx] = e.target.value;
+                                      leg.setValues(next);
+                                    }}
+                                    className="w-full border border-slate-300 rounded px-2.5 py-2 text-xs bg-white focus:outline-none focus:border-[#0c4da2]"
+                                  >
+                                    {(leg.info?.options ?? []).map((opt) => (
+                                      <option key={opt.id} value={opt.id}>
+                                        {opt.id === 'none'
+                                          ? 'Không mua thêm (chỉ hành lý theo vé)'
+                                          : leg.info?.quoted
+                                            ? `${opt.label} – ABAY báo giá`
+                                            : `${opt.label} – ${formatVnd(opt.fee)}`}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       ))}
                     </div>
-                    <p className="text-[11px] text-slate-500">
-                      Hành lý ký gửi thêm áp dụng cho{isRoundTrip ? ' cả chiều đi và chiều về' : ' chuyến bay'}.
-                      Phí hành lý ký gửi (nếu có) chưa tính trong tổng tiền, nhân viên ABAY sẽ báo phí và xác nhận khi thanh toán.
-                    </p>
+                    <div className="text-[11px] text-slate-500 space-y-0.5">
+                      <p>
+                        Phí hành lý tính theo bảng giá mua trước của hãng (cập nhật {BAGGAGE_PRICES_CHECKED_AT}), mỗi
+                        hành khách mỗi chặng, đã gồm VAT và được cộng vào tổng tiền.
+                      </p>
+                      {[outboundBaggage, returnBaggage]
+                        .filter((x, i, arr) => x && arr.findIndex((y) => y?.note === x.note) === i)
+                        .map((x) => (
+                          <p key={x!.note}>• {x!.note}</p>
+                        ))}
+                      {baggageNeedsQuote && (
+                        <p className="text-amber-700 font-semibold">
+                          Hành lý chọn trên chặng chưa có bảng giá công khai sẽ được ABAY báo phí khi xác nhận đơn.
+                        </p>
+                      )}
+                    </div>
                   </div>
 
                   {/* Contact Info */}

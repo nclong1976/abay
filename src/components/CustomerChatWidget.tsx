@@ -114,6 +114,9 @@ function buildPaymentChatMessage(payload: ChatRedirectPayload): string {
     `• Khách hàng: ${booking.contactName} - SĐT: ${booking.contactPhone}`,
     ...(booking.passengers ?? []).map((p, i) => `• Hành khách ${i + 1}: ${describePassenger(p)}`),
     `• Hình thức thanh toán: ${paymentMethodLabel}${bankInfoSummary ? ` (${bankInfoSummary})` : ''}`,
+    ...((booking.baggageTotal ?? 0) > 0
+      ? [`• Phí hành lý ký gửi (đã gồm trong tổng): ${formatVnd(booking.baggageTotal ?? 0)}`]
+      : []),
     `• Tổng số tiền: ${formatVnd(booking.totalAmount)}`,
     `Tôi muốn tiến hành thanh toán đơn vé này, nhờ Quản trị viên xác nhận giúp tôi ạ!`
   );
