@@ -96,8 +96,13 @@ export interface PassengerDetail {
   type: 'Người lớn' | 'Trẻ em' | 'Em bé';
   /** YYYY-MM-DD */
   dateOfBirth?: string;
-  /** 'none' = carry-on only, otherwise extra checked kg ('15', '20', ...) */
+  /** Outbound extra checked baggage: 'none', '20kg', '1pc' (23kg piece)... */
   baggage?: string;
+  /** Fee for `baggage`, VND incl. VAT (0 when none or quoted later). */
+  baggageFee?: number;
+  /** Return-leg extra checked baggage (round trips only). */
+  baggageReturn?: string;
+  baggageReturnFee?: number;
 }
 
 export type PaymentMethodId = 'office' | 'qr' | 'ewallet' | 'payoo' | 'bank';
@@ -114,7 +119,12 @@ export interface BookingRecord {
   contactEmail: string;
   passengers: PassengerDetail[];
   paymentMethod: PaymentMethodId;
+  /** Grand total incl. baggage fees. */
   totalAmount: number;
+  /** Part of totalAmount that is extra checked baggage. */
+  baggageTotal?: number;
+  /** Some chosen baggage has no public price; ABAY quotes it. */
+  baggageNeedsQuote?: boolean;
 }
 
 export interface CustomerReview {

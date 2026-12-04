@@ -1,20 +1,21 @@
 import type { PassengerDetail } from '../types/flight';
 
-export type BaggageOptionId = 'none' | '15' | '20' | '25' | '30' | '40';
-
-export const BAGGAGE_OPTIONS: Array<{ id: BaggageOptionId; label: string }> = [
-  { id: 'none', label: 'Chỉ hành lý xách tay (theo tiêu chuẩn hãng)' },
-  { id: '15', label: 'Thêm 15kg hành lý ký gửi' },
-  { id: '20', label: 'Thêm 20kg hành lý ký gửi' },
-  { id: '25', label: 'Thêm 25kg hành lý ký gửi' },
-  { id: '30', label: 'Thêm 30kg hành lý ký gửi' },
-  { id: '40', label: 'Thêm 40kg hành lý ký gửi' },
-];
-
+/** Human label for a stored baggage id ('none', '20kg', '1pc', or legacy '20'). */
 export function baggageLabel(id?: string): string {
   if (!id) return 'Chưa chọn';
-  if (id === 'none') return 'Chỉ xách tay';
-  return `${id}kg ký gửi`;
+  if (id === 'none') return 'Không mua thêm';
+  const pieces = /^(\d+)pc$/.exec(id);
+  if (pieces) return `${pieces[1]} kiện 23kg ký gửi`;
+  const kg = /^(\d+)(?:kg)?$/.exec(id);
+  if (kg) return `${kg[1]}kg ký gửi`;
+  return id;
+}
+
+/** Label plus fee, e.g. "20kg ký gửi (216.000 đ)". */
+export function baggageWithFee(id?: string, fee?: number): string {
+  const label = baggageLabel(id);
+  if (!id || id === 'none') return label;
+  return fee && fee > 0 ? `${label} (${fee.toLocaleString('vi-VN')} đ)` : `${label} (ABAY báo giá)`;
 }
 
 /** "2015-03-09" → "09/03/2015" */
@@ -63,6 +64,7 @@ export function validateDob(
 export function describePassenger(p: PassengerDetail): string {
   const parts = [`${p.fullName} (${p.type})`];
   if (p.dateOfBirth) parts.push(`NS: ${formatDob(p.dateOfBirth)}`);
-  if (p.baggage) parts.push(`Hành lý: ${baggageLabel(p.baggage)}`);
+  if (p.baggage) parts.push(`Hành lý${p.baggageReturn ? ' đi' : ''}: ${baggageWithFee(p.baggage, p.baggageFee)}`);
+  if (p.baggageReturn) parts.push(`Hành lý về: ${baggageWithFee(p.baggageReturn, p.baggageReturnFee)}`);
   return parts.join(' - ');
 }

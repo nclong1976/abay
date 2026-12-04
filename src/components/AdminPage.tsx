@@ -34,7 +34,7 @@ import {
   SiteConfig,
 } from '../types/flight';
 import { fileToChatImageDataUrl } from '../utils/imageUpload';
-import { baggageLabel, formatDob } from '../utils/passenger';
+import { baggageWithFee, formatDob } from '../utils/passenger';
 import { BOOKING_STATUSES, BOOKING_STATUS_INFO } from '../utils/bookingStatus';
 import { AdminAccountSettings } from './AdminAccountSettings';
 import { supabase } from '../lib/supabase';
@@ -1131,7 +1131,75 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               </select>
             </div>
 
-            <div className="bg-white border border-slate-200 rounded-lg overflow-x-auto">
+            {/* Phone layout: one card per order */}
+            <div className="md:hidden space-y-3">
+              {filteredBookings.length === 0 ? (
+                <div className="bg-white border border-slate-200 rounded-lg px-4 py-8 text-center text-xs text-slate-500">
+                  Chưa có đơn đặt vé nào khớp với điều kiện tìm kiếm.
+                </div>
+              ) : (
+                filteredBookings.map((b) => (
+                  <div key={b.bookingCode} className="bg-white border border-slate-200 rounded-lg p-3.5 text-xs space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="font-mono font-bold text-[#0c4da2] text-sm">#{b.bookingCode}</div>
+                        <div className="text-[11px] text-slate-400 font-tabular">{formatDateTime(b.createdAt)}</div>
+                      </div>
+                      <div className="text-right font-tabular">
+                        <div className="font-extrabold text-[#e84e0f] whitespace-nowrap">{formatVnd(b.totalAmount)}</div>
+                        {(b.baggageTotal ?? 0) > 0 && (
+                          <div className="text-[11px] text-slate-500">Gồm hành lý {formatVnd(b.baggageTotal ?? 0)}</div>
+                        )}
+                      </div>
+                    </div>
+                    <div className="text-slate-800">
+                      <strong>{b.contactName}</strong> · <span className="font-tabular">{b.contactPhone}</span>
+                    </div>
+                    <div className="text-slate-600">
+                      {b.outboundFlight.fromCode} → {b.outboundFlight.toCode} · {b.outboundFlight.airlineName} (
+                      {b.outboundFlight.flightNumber}) · Đi {b.search.departDate}
+                      {b.search.returnDate ? ` · Về ${b.search.returnDate}` : ''}
+                    </div>
+                    {(b.passengers ?? []).length > 0 && (
+                      <ul className="space-y-1 border-t border-slate-100 pt-2">
+                        {(b.passengers ?? []).map((p, i) => (
+                          <li key={i}>
+                            <span className="font-semibold text-slate-800">
+                              {i + 1}. {p.fullName}
+                            </span>{' '}
+                            <span className="text-slate-500">({p.type})</span>
+                            <div className="text-slate-500">
+                              NS: {p.dateOfBirth ? formatDob(p.dateOfBirth) : '—'} · Hành lý
+                              {p.baggageReturn ? ' đi' : ''}: {baggageWithFee(p.baggage, p.baggageFee)}
+                              {p.baggageReturn ? ` · Về: ${baggageWithFee(p.baggageReturn, p.baggageReturnFee)}` : ''}
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {b.baggageNeedsQuote && (
+                      <div className="text-[11px] text-amber-700 font-semibold">Có hành lý cần báo giá</div>
+                    )}
+                    <select
+                      value={b.status}
+                      onChange={(e) =>
+                        handleUpdateBookingStatus(b.bookingCode, e.target.value as BookingRecord['status'])
+                      }
+                      aria-label={`Trạng thái đơn ${b.bookingCode}`}
+                      className="w-full border border-slate-300 rounded px-2.5 py-2 text-xs font-semibold bg-white"
+                    >
+                      {BOOKING_STATUSES.map((st) => (
+                        <option key={st} value={st}>
+                          {BOOKING_STATUS_INFO[st].adminLabel}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="hidden md:block bg-white border border-slate-200 rounded-lg overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-[#f4f7fb] border-b border-slate-200 text-slate-600 uppercase text-[11px]">
@@ -1177,8 +1245,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                   </span>{' '}
                                   ({p.type})
                                   <div className="pl-3 text-slate-500 font-tabular">
-                                    NS: {p.dateOfBirth ? formatDob(p.dateOfBirth) : '—'} · Hành lý:{' '}
-                                    {baggageLabel(p.baggage)}
+                                    NS: {p.dateOfBirth ? formatDob(p.dateOfBirth) : '—'} · Hành lý
+                                    {p.baggageReturn ? ' đi' : ''}: {baggageWithFee(p.baggage, p.baggageFee)}
+                                    {p.baggageReturn
+                                      ? ` · Về: ${baggageWithFee(p.baggageReturn, p.baggageReturnFee)}`
+                                      : ''}
                                   </div>
                                 </li>
                               ))}
@@ -1202,8 +1273,18 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             Thanh toán: {b.paymentMethod.toUpperCase()}
                           </div>
                         </td>
-                        <td className="px-4 py-3 font-extrabold text-[#e84e0f] font-tabular">
-                          {formatVnd(b.totalAmount)}
+                        <td className="px-4 py-3 font-tabular">
+                          <div className="font-extrabold text-[#e84e0f]">{formatVnd(b.totalAmount)}</div>
+                          {(b.baggageTotal ?? 0) > 0 && (
+                            <div className="text-[11px] text-slate-500">
+                              Gồm hành lý {formatVnd(b.baggageTotal ?? 0)}
+                            </div>
+                          )}
+                          {b.baggageNeedsQuote && (
+                            <div className="text-[11px] text-amber-700 font-semibold">
+                              Có hành lý cần báo giá
+                            </div>
+                          )}
                         </td>
                         <td className="px-4 py-3">
                           <select

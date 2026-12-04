@@ -2,7 +2,7 @@ import React from 'react';
 import { Check, Plane, X } from 'lucide-react';
 import { formatVnd } from '../data/abayData';
 import type { BookingRecord, FlightOption } from '../types/flight';
-import { baggageLabel, formatDob } from '../utils/passenger';
+import { baggageWithFee, formatDob } from '../utils/passenger';
 import { BOOKING_STEPS, statusInfo } from '../utils/bookingStatus';
 
 const PAYMENT_LABELS: Record<string, string> = {
@@ -136,8 +136,9 @@ export const BookingDetailCard: React.FC<{ booking: BookingRecord }> = ({ bookin
                     <span className="font-normal text-slate-500">({p.type})</span>
                   </div>
                   <div className="text-slate-600">
-                    Ngày sinh: {p.dateOfBirth ? formatDob(p.dateOfBirth) : '—'} · Hành lý:{' '}
-                    {baggageLabel(p.baggage)}
+                    Ngày sinh: {p.dateOfBirth ? formatDob(p.dateOfBirth) : '—'} · Hành lý
+                    {p.baggageReturn ? ' đi' : ''}: {baggageWithFee(p.baggage, p.baggageFee)}
+                    {p.baggageReturn ? ` · Hành lý về: ${baggageWithFee(p.baggageReturn, p.baggageReturnFee)}` : ''}
                   </div>
                 </li>
               ))}
@@ -159,6 +160,12 @@ export const BookingDetailCard: React.FC<{ booking: BookingRecord }> = ({ bookin
               <span className="font-semibold text-slate-900 text-right break-all">{v || '—'}</span>
             </div>
           ))}
+          {(b.baggageTotal ?? 0) > 0 && (
+            <div className="flex justify-between gap-3 px-3 py-1.5">
+              <span className="text-slate-500">Trong đó hành lý ký gửi</span>
+              <span className="font-semibold text-slate-900 font-tabular">{formatVnd(b.baggageTotal ?? 0)}</span>
+            </div>
+          )}
           <div className="flex justify-between gap-3 px-3 py-2">
             <span className="font-bold text-slate-800">Tổng tiền (đã gồm thuế phí)</span>
             <span className="font-extrabold text-[#e84e0f] font-tabular">{formatVnd(b.totalAmount)}</span>
