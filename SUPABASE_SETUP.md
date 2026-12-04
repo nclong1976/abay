@@ -19,9 +19,9 @@ on conflict (user_id) do update set email = excluded.email;
    - Project URL → `VITE_SUPABASE_URL`
    - anon/public key → `VITE_SUPABASE_ANON_KEY`
 6. Add these variables in Vercel or GitHub Actions environments. Never use the `service_role` key in the frontend.
-7. In Vercel set `base: '/'`; in GitHub Pages keep `base: '/abay/'`.
+7. The site is served at https://abay365.com (GitHub Pages custom domain), so `base` is `/`. The domain is set by `public/CNAME`.
 
 The SQL migration enables RLS and Supabase Realtime. Public visitors can create bookings/chat data, and only emails registered in `public.admin_users` can update or manage it.
 
 The site runs fully static (GitHub Pages): no Express server is needed. `server.ts` is only kept for local legacy use.
-Admins sign in at `/abay/admin.html` with the Supabase email + password above. Do not test the customer chat in the same browser where an admin is signed in (the chat would use the admin session).
+Admins sign in at `https://abay365.com/admin.html` with the Supabase email + password above. Do not test the customer chat in the same browser where an admin is signed in (the chat would use the admin session).

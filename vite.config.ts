@@ -6,21 +6,11 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
-    // GitHub Pages repository subpath.
-    base: '/abay/',
+    // Served from the custom domain abay365.com (root path).
+    base: '/',
     plugins: [
       react(),
       tailwindcss(),
-      {
-        name: 'fix-public-asset-urls-for-pages',
-        apply: 'build',
-        transform(code) {
-          return code.replaceAll(
-            '/assets/aistudio/',
-            '/abay/assets/aistudio/'
-          );
-        },
-      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
