@@ -135,6 +135,43 @@ export async function adminSignIn(email: string, password: string): Promise<void
   }
 }
 
+export async function getCurrentAdminEmail(): Promise<string | null> {
+  const { data } = await supabase.auth.getUser();
+  return data.user?.email ?? null;
+}
+
+/** Changes the signed-in admin's own password after re-checking the current one. */
+export async function changeOwnPassword(currentPassword: string, newPassword: string): Promise<void> {
+  const { data } = await supabase.auth.getUser();
+  const email = data.user?.email;
+  if (!email) throw new Error('Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.');
+
+  const check = await supabase.auth.signInWithPassword({ email, password: currentPassword });
+  if (check.error) {
+    if (/invalid login credentials/i.test(check.error.message)) {
+      throw new Error('Mật khẩu hiện tại không đúng.');
+    }
+    throw new Error(check.error.message);
+  }
+
+  const { error } = await supabase.auth.updateUser({ password: newPassword });
+  if (error) {
+    const code = (error as { code?: string }).code ?? '';
+    if (code === 'same_password' || /different from the old/i.test(error.message)) {
+      throw new Error('Mật khẩu mới phải khác mật khẩu hiện tại.');
+    }
+    if (code === 'weak_password' || /weak|at least/i.test(error.message)) {
+      throw new Error('Mật khẩu mới chưa đủ mạnh theo yêu cầu của Supabase, hãy dùng mật khẩu dài hơn.');
+    }
+    if (code === 'reauthentication_needed' || /reauthenticat/i.test(error.message)) {
+      throw new Error(
+        'Supabase đang bật "Secure password change" nên cần xác thực lại qua email. Hãy tắt tuỳ chọn này trong Authentication → Providers → Email, hoặc đổi mật khẩu qua email.'
+      );
+    }
+    throw new Error(error.message);
+  }
+}
+
 export async function adminSignOut(): Promise<void> {
   await supabase.auth.signOut();
 }
@@ -238,6 +275,36 @@ export async function sendAdminMessage(
 }
 
 /* ---------- Bookings ---------- */
+const STATUS_CHAT_MESSAGES: Partial<Record<BookingRecord['status'], (code: string) => string>> = {
+  'Đã xác nhận': (code) =>
+    `ABAY xin thông báo: thanh toán cho đơn vé #${code} đã được xác nhận THÀNH CÔNG.\nVé điện tử đang được xuất và sẽ gửi tới Quý khách trong thời gian sớm nhất. Quý khách có thể theo dõi trạng thái tại mục "Xem lại đơn hàng" trên trang chủ.\nTrân trọng cảm ơn Quý khách đã tin tưởng ABAY!`,
+  'Đã xuất vé': (code) =>
+    `ABAY xin thông báo: đơn vé #${code} đã được XUẤT VÉ thành công.\nQuý khách vui lòng kiểm tra email / tin nhắn để nhận vé điện tử và có mặt tại sân bay trước giờ khởi hành ít nhất 90 phút (nội địa) hoặc 3 tiếng (quốc tế). Chúc Quý khách có chuyến bay tốt đẹp!`,
+  'Đã hủy': (code) =>
+    `ABAY xin thông báo: đơn vé #${code} đã được huỷ. Nếu Quý khách cần hỗ trợ thêm, vui lòng nhắn tin tại đây hoặc gọi hotline ABAY.`,
+};
+
+/**
+ * Tells the customer in their live chat that their order status changed. The thread is
+ * the one where the payment request for this booking was sent (message id pay_<code>).
+ */
+export async function notifyCustomerOfStatus(
+  bookingCode: string,
+  status: BookingRecord['status']
+): Promise<boolean> {
+  const build = STATUS_CHAT_MESSAGES[status];
+  if (!build) return false;
+  const { data } = await supabase
+    .from('chat_messages')
+    .select('session_id')
+    .eq('id', `pay_${bookingCode}`)
+    .maybeSingle();
+  const sessionId = (data as { session_id?: string } | null)?.session_id;
+  if (!sessionId) return false;
+  await sendAdminMessage(sessionId, build(bookingCode));
+  return true;
+}
+
 export async function updateBookingStatus(
   bookingCode: string,
   status: BookingRecord['status']

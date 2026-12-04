@@ -3,7 +3,7 @@ import { Check, Copy, MapPin, Phone, Search, X } from 'lucide-react';
 import { ASSETS, BANK_ACCOUNTS, DEFAULT_SITE_CONFIG, formatVnd } from '../data/abayData';
 import { BookingRecord, PromoBanner, SiteConfig } from '../types/flight';
 import { lookupBookings } from '../lib/customerApi';
-import { baggageLabel, formatDob } from '../utils/passenger';
+import { BookingDetailCard } from './BookingDetailCard';
 
 export type ActiveModalType =
   | null
@@ -25,6 +25,8 @@ interface InfoModalsProps {
   siteConfig?: SiteConfig;
   onClose: () => void;
   onApplyPromoRoute: (promo: PromoBanner) => void;
+  /** Called with fresh copies (current status) of bookings saved on this device. */
+  onBookingsRefreshed?: (fresh: BookingRecord[]) => void;
 }
 
 export const InfoModals: React.FC<InfoModalsProps> = ({
@@ -34,6 +36,7 @@ export const InfoModals: React.FC<InfoModalsProps> = ({
   siteConfig = DEFAULT_SITE_CONFIG,
   onClose,
   onApplyPromoRoute,
+  onBookingsRefreshed,
 }) => {
   const [lookupCode, setLookupCode] = useState('');
   const [serverLookupResults, setServerLookupResults] = useState<BookingRecord[]>([]);
@@ -57,6 +60,27 @@ export const InfoModals: React.FC<InfoModalsProps> = ({
     }, 250);
     return () => window.clearTimeout(timer);
   }, [activeModal, lookupCode]);
+
+  // Keep the status of orders saved on this device in step with what ABAY's admin set:
+  // refresh when the order page opens, then every 15 seconds while it stays open.
+  const localCodes = bookings.map((b) => b.bookingCode).slice(0, 20).join(',');
+  useEffect(() => {
+    if (activeModal !== 'bookings' || !localCodes) return;
+    let cancelled = false;
+    const refresh = async () => {
+      const codes = localCodes.split(',');
+      const results = await Promise.all(codes.map((c) => lookupBookings(c).catch(() => [])));
+      const fresh = results.flat().filter((b) => codes.includes(b.bookingCode));
+      if (!cancelled && fresh.length > 0) onBookingsRefreshed?.(fresh);
+    };
+    void refresh();
+    const timer = window.setInterval(refresh, 15000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeModal, localCodes]);
 
   if (!activeModal) return null;
 
@@ -155,46 +179,7 @@ export const InfoModals: React.FC<InfoModalsProps> = ({
               ) : (
                 <div className="space-y-3">
                   {filteredBookings.map((b) => (
-                    <div
-                      key={b.bookingCode}
-                      className="border border-slate-200 rounded-lg p-3.5 text-xs space-y-1.5 bg-slate-50/70"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-extrabold text-[#0c4da2] text-sm font-mono">
-                          #{b.bookingCode}
-                        </span>
-                        <span className="font-semibold text-emerald-700">
-                          {b.status}
-                        </span>
-                      </div>
-                      <div className="font-bold text-slate-900">
-                        {b.outboundFlight.fromCity} ({b.outboundFlight.fromCode}) →{' '}
-                        {b.outboundFlight.toCity} ({b.outboundFlight.toCode})
-                      </div>
-                      <div className="text-slate-600">
-                        {b.outboundFlight.airlineName} ({b.outboundFlight.flightNumber}) ·{' '}
-                        {b.search.departDate} · {b.outboundFlight.departTime}
-                      </div>
-                      {(b.passengers ?? []).length > 0 && (
-                        <ul className="text-slate-600 space-y-0.5">
-                          {(b.passengers ?? []).map((p, i) => (
-                            <li key={i}>
-                              {i + 1}. <strong>{p.fullName}</strong> ({p.type})
-                              {p.dateOfBirth ? ` · NS: ${formatDob(p.dateOfBirth)}` : ''}
-                              {p.baggage ? ` · Hành lý: ${baggageLabel(p.baggage)}` : ''}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                      <div className="flex justify-between pt-1.5 border-t border-slate-200">
-                        <span>
-                          Liên hệ: {b.contactName} ({b.contactPhone})
-                        </span>
-                        <span className="font-extrabold text-[#e84e0f] font-tabular">
-                          {formatVnd(b.totalAmount)}
-                        </span>
-                      </div>
-                    </div>
+                    <BookingDetailCard key={b.bookingCode} booking={b} />
                   ))}
                 </div>
               )}

@@ -5,6 +5,7 @@ import {
   ClipboardList,
   Globe,
   ImagePlus,
+  KeyRound,
   Landmark,
   Lock,
   LogOut,
@@ -34,6 +35,8 @@ import {
 } from '../types/flight';
 import { fileToChatImageDataUrl } from '../utils/imageUpload';
 import { baggageLabel, formatDob } from '../utils/passenger';
+import { BOOKING_STATUSES, BOOKING_STATUS_INFO } from '../utils/bookingStatus';
+import { AdminAccountSettings } from './AdminAccountSettings';
 import { supabase } from '../lib/supabase';
 import {
   BookingRow,
@@ -47,6 +50,7 @@ import {
   mapMessage,
   mapThread,
   markThreadRead,
+  notifyCustomerOfStatus,
   saveSiteConfig,
   sendAdminMessage,
   setThreadStatus,
@@ -59,7 +63,7 @@ interface AdminPageProps {
   onConfigSaved?: (cfg: SiteConfig) => void;
 }
 
-type AdminTab = 'chat' | 'bookings' | 'website';
+type AdminTab = 'chat' | 'bookings' | 'website' | 'account';
 
 const QUICK_REPLIES = [
   'Xin chào Quý khách! Nhân viên ABAY đang hỗ trợ trực tiếp cho mình ạ.',
@@ -387,9 +391,16 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         setBookings((prev) =>
           prev.map((b) => (b.bookingCode === updated.bookingCode ? updated : b))
         );
+        // Let the customer know in their chat; the lookup page shows the new status too.
+        void notifyCustomerOfStatus(bookingCode, nextStatus).catch(() => {});
+      } else {
+        window.alert('Không cập nhật được trạng thái đơn hàng. Vui lòng thử lại.');
       }
-    } catch {
-      // ignore error
+    } catch (err) {
+      window.alert(
+        'Không cập nhật được trạng thái đơn hàng: ' +
+          (err instanceof Error ? err.message : String(err))
+      );
     }
   };
 
@@ -677,6 +688,19 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               <Settings className="w-4 h-4 shrink-0" />
               <span>Quản lý trang web</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('account')}
+              className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                activeTab === 'account'
+                  ? 'bg-[#1662b8] text-white'
+                  : 'text-blue-100 hover:bg-white/10'
+              }`}
+            >
+              <KeyRound className="w-4 h-4 shrink-0" />
+              <span>Cài đặt tài khoản</span>
+            </button>
           </nav>
         </div>
 
@@ -737,7 +761,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 ? 'Hỗ trợ khách hàng trực tuyến (Thời gian thực)'
                 : activeTab === 'bookings'
                   ? 'Quản lý đơn đặt vé máy bay'
-                  : 'Cấu hình nội dung & Tổng đài Website'}
+                  : activeTab === 'account'
+                    ? 'Cài đặt tài khoản quản trị'
+                    : 'Cấu hình nội dung & Tổng đài Website'}
             </h2>
           </div>
 
@@ -1097,10 +1123,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 className="text-xs border border-slate-300 rounded px-3 py-2 bg-white font-medium"
               >
                 <option value="ALL">Tất cả trạng thái</option>
-                <option value="Chờ thanh toán">Chờ thanh toán</option>
-                <option value="Đã xác nhận">Đã xác nhận</option>
-                <option value="Đã xuất vé">Đã xuất vé</option>
-                <option value="Đã hủy">Đã hủy</option>
+                {BOOKING_STATUSES.map((st) => (
+                  <option key={st} value={st}>
+                    {BOOKING_STATUS_INFO[st].adminLabel}
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -1189,10 +1216,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             }
                             className="border border-slate-300 rounded px-2.5 py-1 text-xs font-semibold bg-white"
                           >
-                            <option value="Chờ thanh toán">Chờ thanh toán</option>
-                            <option value="Đã xác nhận">Đã xác nhận</option>
-                            <option value="Đã xuất vé">Đã xuất vé</option>
-                            <option value="Đã hủy">Đã hủy</option>
+                            {BOOKING_STATUSES.map((st) => (
+                              <option key={st} value={st}>
+                                {BOOKING_STATUS_INFO[st].adminLabel}
+                              </option>
+                            ))}
                           </select>
                         </td>
                       </tr>
@@ -1203,6 +1231,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             </div>
           </div>
         )}
+
+        {activeTab === 'account' && <AdminAccountSettings />}
 
         {/* Tab 3: Website Settings & Content Management */}
         {activeTab === 'website' && (
