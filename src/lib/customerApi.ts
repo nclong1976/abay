@@ -40,12 +40,13 @@ export function subscribeSiteConfig(onChange: (cfg: SiteConfig) => void): () => 
 }
 
 /* ---------- Bookings ---------- */
-function newBookingCode(): string {
+export function newBookingCode(): string {
   return `ABAY${Math.floor(100000 + Math.random() * 900000)}`;
 }
 
 export async function createBooking(
-  payload: Omit<BookingRecord, 'bookingCode' | 'createdAt' | 'status'>
+  payload: Omit<BookingRecord, 'bookingCode' | 'createdAt' | 'status'>,
+  preferredCode?: string
 ): Promise<BookingRecord> {
   const contactName = payload.contactName.trim().slice(0, 80);
   const contactPhone = payload.contactPhone.trim().slice(0, 25);
@@ -57,7 +58,11 @@ export async function createBooking(
   }
 
   for (let attempt = 0; attempt < 3; attempt++) {
-    const bookingCode = newBookingCode();
+    // The customer already sees preferredCode as the transfer content; only replace it on a clash.
+    const bookingCode =
+      attempt === 0 && preferredCode && /^ABAY\d{6}$/.test(preferredCode)
+        ? preferredCode
+        : newBookingCode();
     const createdAt = new Date().toISOString();
     const record: BookingRecord = {
       ...payload,

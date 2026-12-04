@@ -2,11 +2,9 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
-  Check,
   ChevronDown,
   ChevronUp,
   Clock,
-  Copy,
   CreditCard,
   MessageCircle,
   Plane,
@@ -31,7 +29,8 @@ import {
   SearchParams,
   SiteConfig,
 } from '../types/flight';
-import { createBooking } from '../lib/customerApi';
+import { createBooking, newBookingCode } from '../lib/customerApi';
+import { VietQrPanel } from './VietQrPanel';
 import { BAGGAGE_OPTIONS, validateDob } from '../utils/passenger';
 
 interface FlightResultsSectionProps {
@@ -110,12 +109,13 @@ export const FlightResultsSection: React.FC<FlightResultsSectionProps> = ({
   const [contactEmail, setContactEmail] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethodId>('qr');
   const [selectedBankIndex, setSelectedBankIndex] = useState(0);
-  const [copiedText, setCopiedText] = useState<string | null>(null);
   const [passengerNames, setPassengerNames] = useState<string[]>([]);
   const [passengerDobs, setPassengerDobs] = useState<string[]>([]);
   const [passengerBaggage, setPassengerBaggage] = useState<string[]>([]);
   const [formError, setFormError] = useState('');
   const [isSubmittingBooking, setIsSubmittingBooking] = useState(false);
+  // Booking code shown as the transfer content before the booking is saved.
+  const [pendingBookingCode, setPendingBookingCode] = useState('');
 
   const hotline = siteConfig.hotline || DEFAULT_SITE_CONFIG.hotline;
   const bankAccounts =
@@ -178,6 +178,7 @@ export const FlightResultsSection: React.FC<FlightResultsSectionProps> = ({
     setPassengerBaggage(Array.from({ length: totalPaxCount }, () => 'none'));
     setFormError('');
     setCheckoutStep('passenger');
+    setPendingBookingCode('');
     setShowCheckout(true);
   };
 
@@ -205,14 +206,6 @@ export const FlightResultsSection: React.FC<FlightResultsSectionProps> = ({
     for (let i = 0; i < searchParams.children; i++) arr.push('Trẻ em');
     for (let i = 0; i < searchParams.infants; i++) arr.push('Em bé');
     return arr;
-  };
-
-  const copyText = (text: string) => {
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(text).catch(() => {});
-    }
-    setCopiedText(text);
-    window.setTimeout(() => setCopiedText(null), 1800);
   };
 
   const handleContinueToPayment = (e: React.FormEvent) => {
@@ -247,6 +240,7 @@ export const FlightResultsSection: React.FC<FlightResultsSectionProps> = ({
       }
     }
     setFormError('');
+    if (!pendingBookingCode) setPendingBookingCode(newBookingCode());
     setCheckoutStep('payment');
   };
 
@@ -278,7 +272,7 @@ export const FlightResultsSection: React.FC<FlightResultsSectionProps> = ({
     const chosenBank = bankAccounts[selectedBankIndex] ?? bankAccounts[0];
     const bankInfoSummary =
       paymentMethod === 'qr' || paymentMethod === 'bank'
-        ? `${chosenBank.bank} - STK: ${chosenBank.accountNumber}`
+        ? `${chosenBank.bank} - STK: ${chosenBank.accountNumber} - Nội dung CK: ${pendingBookingCode}`
         : undefined;
 
     setIsSubmittingBooking(true);
@@ -286,7 +280,7 @@ export const FlightResultsSection: React.FC<FlightResultsSectionProps> = ({
 
     let savedRecord: BookingRecord | null = null;
     try {
-      savedRecord = await createBooking(payload);
+      savedRecord = await createBooking(payload, pendingBookingCode);
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
       if (/không hợp lệ/i.test(msg)) {
@@ -300,7 +294,7 @@ export const FlightResultsSection: React.FC<FlightResultsSectionProps> = ({
     }
 
     if (!savedRecord) {
-      const code = `ABAY${Math.floor(100000 + Math.random() * 900000)}`;
+      const code = pendingBookingCode || newBookingCode();
       savedRecord = {
         bookingCode: code,
         createdAt: new Date().toLocaleString('vi-VN'),
@@ -454,7 +448,6 @@ export const FlightResultsSection: React.FC<FlightResultsSectionProps> = ({
     );
   };
 
-  const activeBank = bankAccounts[selectedBankIndex] ?? bankAccounts[0];
   const currentTotalAmount = selectedOutbound
     ? calculateOrderTotal(selectedOutbound, selectedReturn)
     : 0;
@@ -864,66 +857,14 @@ export const FlightResultsSection: React.FC<FlightResultsSectionProps> = ({
                     </div>
                   </div>
 
-                  {/* Interactive Payment Details Preview */}
                   {(paymentMethod === 'qr' || paymentMethod === 'bank') && (
-                    <div className="border border-blue-200 rounded-lg p-3.5 bg-[#f8fbff] space-y-3 text-xs">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-bold text-[#0c4da2]">
-                          Thông tin tài khoản nhận thanh toán ABAY
-                        </span>
-                        <select
-                          value={selectedBankIndex < bankAccounts.length ? selectedBankIndex : 0}
-                          onChange={(e) => setSelectedBankIndex(Number(e.target.value))}
-                          className="border border-slate-300 bg-white rounded px-2 py-1 text-xs font-semibold"
-                        >
-                          {bankAccounts.map((b, i) => (
-                            <option key={b.id || b.accountNumber} value={i}>
-                              {b.bank}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-white border border-slate-200 rounded p-3">
-                        <div>
-                          <div className="text-[11px] text-slate-500">Ngân hàng</div>
-                          <div className="font-bold text-slate-900">{activeBank.bank}</div>
-                          <div className="text-[11px] text-slate-500 mt-1">Chủ tài khoản</div>
-                          <div className="font-semibold text-slate-800">{activeBank.holder}</div>
-                        </div>
-                        <div>
-                          <div className="text-[11px] text-slate-500">Số tài khoản</div>
-                          <div className="flex items-center gap-2 mt-0.5">
-                            <span className="font-mono font-extrabold text-sm text-[#0c4da2]">
-                              {activeBank.accountNumber}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => copyText(activeBank.accountNumber)}
-                              className="px-2 py-0.5 rounded border border-slate-300 hover:bg-slate-100 text-[11px] inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              {copiedText === activeBank.accountNumber ? (
-                                <>
-                                  <Check className="w-3 h-3 text-emerald-600" />
-                                  <span>Đã chép</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Copy className="w-3 h-3" />
-                                  <span>Sao chép</span>
-                                </>
-                              )}
-                            </button>
-                          </div>
-                          <div className="text-[11px] text-slate-500 mt-1.5">
-                            Nội dung chuyển khoản:
-                          </div>
-                          <div className="font-mono font-bold text-slate-900">
-                            THANH TOAN VE {contactPhone.replace(/\s+/g, '')}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
+                    <VietQrPanel
+                      bankAccounts={bankAccounts}
+                      selectedIndex={selectedBankIndex}
+                      onSelectIndex={setSelectedBankIndex}
+                      amount={currentTotalAmount}
+                      transferContent={pendingBookingCode}
+                    />
                   )}
 
                   {paymentMethod === 'office' && (
