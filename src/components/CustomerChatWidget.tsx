@@ -120,6 +120,37 @@ function buildPaymentChatMessage(payload: ChatRedirectPayload): string {
   return lines.join('\n');
 }
 
+/** Same wording as the Supabase trigger public.on_payment_request_autoreply(). */
+function buildPaymentAutoReply(payload: ChatRedirectPayload, hotline?: string): string {
+  const { booking, bank } = payload;
+  const name = booking.contactName?.trim();
+  const lines = [
+    `Kính chào Quý khách${name ? ` ${name}` : ''},`,
+    '',
+    `ABAY đã nhận được yêu cầu thanh toán cho đơn vé #${booking.bookingCode}. Để giữ chỗ và xuất vé, Quý khách vui lòng chuyển khoản theo thông tin sau:`,
+  ];
+  if (bank) {
+    lines.push(
+      `• Ngân hàng: ${bank.bank}`,
+      `• Số tài khoản: ${bank.accountNumber}`,
+      `• Chủ tài khoản: ${bank.holder}`
+    );
+  } else {
+    lines.push('• Tài khoản nhận: theo mã QR và thông tin chuyển khoản hiển thị ở bước thanh toán');
+  }
+  if (booking.totalAmount > 0) lines.push(`• Số tiền: ${formatVnd(booking.totalAmount)}`);
+  lines.push(
+    `• Nội dung chuyển khoản: ${booking.bookingCode}`,
+    '',
+    'Sau khi chuyển khoản thành công, Quý khách vui lòng chụp lại hoá đơn / biên lai giao dịch và gửi ảnh vào khung chat này để ABAY kiểm duyệt. Vé điện tử sẽ được xuất và gửi tới Quý khách ngay khi giao dịch được xác nhận.',
+    '',
+    `Lưu ý: Vui lòng chuyển đúng số tiền và đúng nội dung để đơn hàng được xác nhận nhanh nhất.${hotline ? ` Mọi thắc mắc xin liên hệ hotline ${hotline}.` : ''}`,
+    '',
+    'Trân trọng cảm ơn Quý khách đã tin tưởng lựa chọn ABAY!'
+  );
+  return lines.join('\n');
+}
+
 const QUICK_PROMPTS = [
   'Tôi muốn tìm vé máy bay giá rẻ',
   'Kiểm tra tình trạng đơn hàng giúp tôi',
@@ -302,10 +333,33 @@ export const CustomerChatWidget: React.FC<CustomerChatWidgetProps> = ({
     setActiveOrderBanner(pendingPaymentChat);
 
     const text = buildPaymentChatMessage(pendingPaymentChat);
+    const paymentChat = pendingPaymentChat;
     threadReadyRef.current = null; // refresh name/phone on the thread
-    postMessage(text, undefined, `pay_${booking.bookingCode}`).catch((err) =>
-      setImageError(err instanceof Error ? err.message : String(err))
-    );
+    postMessage(text, undefined, `pay_${booking.bookingCode}`)
+      .catch((err) => setImageError(err instanceof Error ? err.message : String(err)))
+      .finally(() => {
+        // The database trigger normally posts the consultant reply within a second.
+        // If it has not arrived (trigger not installed / offline), show it locally.
+        window.setTimeout(() => {
+          setMessages((prev) => {
+            const replied = prev.some(
+              (m) => m.sender === 'admin' && m.text?.includes(`#${booking.bookingCode}`)
+            );
+            if (replied) return prev;
+            return [
+              ...prev,
+              {
+                id: `local_auto_pay_${booking.bookingCode}`,
+                sessionId,
+                sender: 'admin',
+                senderName: 'Tư vấn viên ABAY',
+                text: buildPaymentAutoReply(paymentChat, hotline),
+                timestamp: new Date().toISOString(),
+              },
+            ];
+          });
+        }, 2500);
+      });
 
     onConsumePendingPaymentChat?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -58,30 +58,6 @@ const PAYMENT_OPTIONS: Array<{
     desc: 'Quét mã QR bằng ứng dụng ngân hàng hoặc ví điện tử, xác nhận với quản trị viên.',
     icon: ASSETS.iconQR,
   },
-  {
-    id: 'bank',
-    title: 'Chuyển khoản ngân hàng',
-    desc: 'Chuyển khoản trực tiếp qua Internet Banking / ATM tới tài khoản ABAY.',
-    icon: ASSETS.bankIcon,
-  },
-  {
-    id: 'ewallet',
-    title: 'Cổng thanh toán điện tử (ZaloPay / OnePay)',
-    desc: 'Thanh toán trực tuyến bằng thẻ ATM nội địa, Visa/Mastercard.',
-    icon: ASSETS.iconCard,
-  },
-  {
-    id: 'payoo',
-    title: 'Thanh toán qua cửa hàng tiện ích (Payoo)',
-    desc: 'Thanh toán tại WinMart, Circle K, B’s mart, FPT Shop... gần nhà.',
-    icon: ASSETS.payoo,
-  },
-  {
-    id: 'office',
-    title: 'Tiền mặt tại Văn phòng ABAY',
-    desc: 'Thanh toán & nhận vé trực tiếp tại văn phòng Hà Nội hoặc TP. Hồ Chí Minh.',
-    icon: ASSETS.logoSquare,
-  },
 ];
 
 export const FlightResultsSection: React.FC<FlightResultsSectionProps> = ({
@@ -309,6 +285,7 @@ export const FlightResultsSection: React.FC<FlightResultsSectionProps> = ({
       booking: savedRecord,
       paymentMethodLabel: selectedMethodObj?.title || 'Thanh toán trực tuyến',
       bankInfoSummary,
+      bank: chosenBank,
     });
   };
 
@@ -824,7 +801,7 @@ export const FlightResultsSection: React.FC<FlightResultsSectionProps> = ({
                   <div className="space-y-2">
                     <h4 className="font-bold text-slate-800 text-xs uppercase tracking-wide flex items-center gap-1.5">
                       <CreditCard className="w-3.5 h-3.5 text-[#0c4da2]" />
-                      <span>Chọn hình thức thanh toán</span>
+                      <span>Hình thức thanh toán</span>
                     </h4>
                     <div className="space-y-2">
                       {PAYMENT_OPTIONS.map((opt) => (
@@ -857,35 +834,13 @@ export const FlightResultsSection: React.FC<FlightResultsSectionProps> = ({
                     </div>
                   </div>
 
-                  {(paymentMethod === 'qr' || paymentMethod === 'bank') && (
-                    <VietQrPanel
-                      bankAccounts={bankAccounts}
-                      selectedIndex={selectedBankIndex}
-                      onSelectIndex={setSelectedBankIndex}
-                      amount={currentTotalAmount}
-                      transferContent={pendingBookingCode}
-                    />
-                  )}
-
-                  {paymentMethod === 'office' && (
-                    <div className="border border-blue-200 rounded-lg p-3.5 bg-[#f8fbff] text-xs space-y-1">
-                      <div className="font-bold text-[#0c4da2]">
-                        Địa chỉ văn phòng giao dịch ABAY (08:00 - 20:00)
-                      </div>
-                      <div>• Hà Nội: {siteConfig.hanoiAddress}</div>
-                      <div>• TP. Hồ Chí Minh: {siteConfig.saigonAddress}</div>
-                    </div>
-                  )}
-
-                  {/* Notice of Auto-Redirect to Live Chat */}
-                  <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2.5">
-                    <MessageCircle className="w-4 h-4 text-[#e84e0f] shrink-0 mt-0.5" />
-                    <div>
-                      Khi bấm <strong>Thanh toán ngay</strong>, hệ thống sẽ ghi nhận đơn hàng và{' '}
-                      <strong>tự động chuyển hướng đến khung chat trực tiếp</strong> để Quản trị
-                      viên xác nhận giao dịch và xuất vé điện tử ngay cho Quý khách.
-                    </div>
-                  </div>
+                  <VietQrPanel
+                    bankAccounts={bankAccounts}
+                    selectedIndex={selectedBankIndex}
+                    onSelectIndex={setSelectedBankIndex}
+                    amount={currentTotalAmount}
+                    transferContent={pendingBookingCode}
+                  />
 
                   {formError && (
                     <div className="text-xs text-red-600 font-semibold bg-red-50 border border-red-200 rounded px-3 py-2">

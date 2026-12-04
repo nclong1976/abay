@@ -175,4 +175,6 @@ export interface ChatRedirectPayload {
   booking: BookingRecord;
   paymentMethodLabel: string;
   bankInfoSummary?: string;
+  /** Account the customer was shown, used for the automatic consultant reply. */
+  bank?: BankAccount;
 }
