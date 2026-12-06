@@ -8,6 +8,7 @@
    - `supabase/migrations/202612050001_payment_autoreply.sql`
    - `supabase/migrations/202612060001_customer_accounts.sql` (customer login / registration)
    - `supabase/migrations/202612060002_customer_admin_refunds.sql` (admin edits / freezes customers, refund requests)
+   - `supabase/migrations/202612060003_harden_customer_functions.sql`
    - In **Authentication → Sign In / Providers → Email**, turn **off** *Confirm email*. Customers sign in with their phone number, which is stored as the internal address `<phone>@khachhang.abay365.com`; that address cannot receive mail.
    - In **Authentication → Sign In / Providers**, turn on **Allow anonymous sign-ins** (needed for the customer live chat).
 3. Open **Authentication → Users → Add user**, create the admin account (tick *Auto Confirm User*).
