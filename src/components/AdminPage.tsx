@@ -16,6 +16,7 @@ import {
   Settings,
   Trash2,
   UserCheck,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -37,6 +38,7 @@ import { fileToChatImageDataUrl } from '../utils/imageUpload';
 import { baggageWithFee, formatDob } from '../utils/passenger';
 import { BOOKING_STATUSES, BOOKING_STATUS_INFO } from '../utils/bookingStatus';
 import { AdminAccountSettings } from './AdminAccountSettings';
+import { AdminCustomers } from './AdminCustomers';
 import { supabase } from '../lib/supabase';
 import {
   BookingRow,
@@ -63,7 +65,7 @@ interface AdminPageProps {
   onConfigSaved?: (cfg: SiteConfig) => void;
 }
 
-type AdminTab = 'chat' | 'bookings' | 'website' | 'account';
+type AdminTab = 'chat' | 'bookings' | 'customers' | 'website' | 'account';
 
 const QUICK_REPLIES = [
   'Xin chào Quý khách! Nhân viên ABAY đang hỗ trợ trực tiếp cho mình ạ.',
@@ -678,6 +680,19 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
             <button
               type="button"
+              onClick={() => setActiveTab('customers')}
+              className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                activeTab === 'customers'
+                  ? 'bg-[#1662b8] text-white'
+                  : 'text-blue-100 hover:bg-white/10'
+              }`}
+            >
+              <Users className="w-4 h-4 shrink-0" />
+              <span>Khách hàng</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setActiveTab('website')}
               className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                 activeTab === 'website'
@@ -761,6 +776,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 ? 'Hỗ trợ khách hàng trực tuyến (Thời gian thực)'
                 : activeTab === 'bookings'
                   ? 'Quản lý đơn đặt vé máy bay'
+                  : activeTab === 'customers'
+                    ? 'Danh sách khách hàng đã đăng ký'
                   : activeTab === 'account'
                     ? 'Cài đặt tài khoản quản trị'
                     : 'Cấu hình nội dung & Tổng đài Website'}
@@ -1312,6 +1329,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             </div>
           </div>
         )}
+
+        {activeTab === 'customers' && <AdminCustomers bookings={bookings} />}
 
         {activeTab === 'account' && <AdminAccountSettings />}
 

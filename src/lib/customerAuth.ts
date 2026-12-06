@@ -197,3 +197,50 @@ export async function registerCustomer(input: RegisterInput): Promise<CustomerPr
 export async function logoutCustomer(): Promise<void> {
   await supabase.auth.signOut({ scope: 'local' });
 }
+
+/* ---------- Admin ---------- */
+export interface AdminCustomer extends CustomerProfile {
+  createdAt: string;
+}
+
+const ADMIN_COLUMNS = 'user_id, full_name, phone, address, bank_account, bank_name, created_at';
+
+function mapAdminCustomer(r: ProfileRow & { created_at: string }): AdminCustomer {
+  return { ...mapProfile(r), createdAt: r.created_at };
+}
+
+/** Every registered customer (admins only, enforced by RLS). */
+export async function fetchAllCustomers(): Promise<AdminCustomer[]> {
+  const { data, error } = await supabase
+    .from('customer_profiles')
+    .select(ADMIN_COLUMNS)
+    .order('created_at', { ascending: false })
+    .limit(2000);
+  if (error) {
+    if (error.code === '42P01' || error.message.includes('customer_profiles'))
+      throw new Error('Chưa có bảng customer_profiles: hãy chạy migration 202612060001_customer_accounts.sql.');
+    throw new Error(error.message);
+  }
+  return ((data ?? []) as Array<ProfileRow & { created_at: string }>).map(mapAdminCustomer);
+}
+
+export async function updateCustomerProfile(
+  userId: string,
+  patch: Pick<CustomerProfile, 'fullName' | 'address' | 'bankAccount' | 'bankName'>
+): Promise<AdminCustomer> {
+  const fullName = patch.fullName.trim();
+  const address = patch.address.trim();
+  const bankAccount = patch.bankAccount.replace(/\s/g, '');
+  if (fullName.length < 2) throw new Error('Vui lòng nhập họ và tên.');
+  if (address.length < 5) throw new Error('Vui lòng nhập địa chỉ đầy đủ.');
+  if (!/^\d{6,20}$/.test(bankAccount)) throw new Error('Số tài khoản chỉ gồm 6–20 chữ số.');
+  if (!patch.bankName.trim()) throw new Error('Vui lòng chọn ngân hàng.');
+  const { data, error } = await supabase
+    .from('customer_profiles')
+    .update({ full_name: fullName, address, bank_account: bankAccount, bank_name: patch.bankName.trim() })
+    .eq('user_id', userId)
+    .select(ADMIN_COLUMNS)
+    .single();
+  if (error || !data) throw new Error(error?.message ?? 'Không lưu được thay đổi.');
+  return mapAdminCustomer(data as ProfileRow & { created_at: string });
+}
