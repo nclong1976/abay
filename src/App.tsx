@@ -21,10 +21,16 @@ import {
   SiteConfig,
 } from './types/flight';
 import { fetchSiteConfig } from './lib/customerApi';
+import type { CustomerProfile } from './lib/customerAuth';
 
 const STORAGE_KEY = 'abay_demo_bookings_v1';
 
-export default function App() {
+interface AppProps {
+  customer: CustomerProfile;
+  onLogout: () => void;
+}
+
+export default function App({ customer, onLogout }: AppProps) {
   const [lang, setLang] = useState<Language>('vi');
   const [siteConfig, setSiteConfig] = useState<SiteConfig>(DEFAULT_SITE_CONFIG);
   const [chatOpen, setChatOpen] = useState(false);
@@ -188,6 +194,8 @@ export default function App() {
         onFilterAirline={handleFilterAirlineFromNav}
         onOpenModal={(m) => setActiveModal(m)}
         bookingCount={bookings.length}
+        customer={customer}
+        onLogout={onLogout}
       />
 
       <main className="flex-1">
@@ -218,6 +226,7 @@ export default function App() {
             onCloseResults={() => setResultsVisible(false)}
             onCompleteBooking={handleCompleteBooking}
             onProceedToPaymentChat={handleProceedToPaymentChat}
+            customer={customer}
           />
 
           <ServicePaymentSection

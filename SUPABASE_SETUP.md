@@ -5,6 +5,9 @@
    - `supabase/migrations/202612030001_initial.sql`
    - `supabase/migrations/202612030002_secure_chat_rls.sql`
    - `supabase/migrations/202612030003_customer_functions.sql`
+   - `supabase/migrations/202612050001_payment_autoreply.sql`
+   - `supabase/migrations/202612060001_customer_accounts.sql` (customer login / registration)
+   - In **Authentication → Sign In / Providers → Email**, turn **off** *Confirm email*. Customers sign in with their phone number, which is stored as the internal address `<phone>@khachhang.abay365.com`; that address cannot receive mail.
    - In **Authentication → Sign In / Providers**, turn on **Allow anonymous sign-ins** (needed for the customer live chat).
 3. Open **Authentication → Users → Add user**, create the admin account (tick *Auto Confirm User*).
 4. In the same SQL Editor, register that account as an admin:
@@ -25,3 +28,7 @@ The SQL migration enables RLS and Supabase Realtime. Public visitors can create 
 
 The site runs fully static (GitHub Pages): no Express server is needed. `server.ts` is only kept for local legacy use.
 Admins sign in at `https://abay365.com/admin.html` with the Supabase email + password above. Do not test the customer chat in the same browser where an admin is signed in (the chat would use the admin session).
+
+## Customer accounts
+
+Visitors see the login / register page before the booking site. Registration asks for full name, phone, address, bank account number, bank and password; login uses the registered phone number and password. Passwords are kept by Supabase Auth; the other fields are in `public.customer_profiles` (readable by the customer themself and by admins). Signing in on the customer site replaces any admin session in the same browser.

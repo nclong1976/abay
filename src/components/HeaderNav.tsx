@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { ChevronDown, Menu, X } from 'lucide-react';
+import { ChevronDown, LogOut, Menu, UserCircle2, X } from 'lucide-react';
+import type { CustomerProfile } from '../lib/customerAuth';
 import { ASSETS, DEFAULT_HOTLINE } from '../data/abayData';
 import { AirlineCode, Language } from '../types/flight';
 
@@ -19,6 +20,8 @@ interface HeaderNavProps {
       | 'payment'
   ) => void;
   bookingCount: number;
+  customer?: CustomerProfile | null;
+  onLogout?: () => void;
 }
 
 const DOMESTIC_LINKS = [
@@ -65,6 +68,8 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
   onFilterAirline,
   onOpenModal,
   bookingCount,
+  customer,
+  onLogout,
 }) => {
   const [openDropdown, setOpenDropdown] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -91,11 +96,27 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
               ? 'Vé máy bay giá rẻ, nhiều khuyến mãi nội địa, quốc tế - ABAY.vn'
               : 'Cheap domestic & international flight tickets - ABAY.vn'}
           </h1>
-          <div className="hidden sm:flex items-center gap-4 shrink-0">
+          <div className="flex items-center gap-3 sm:gap-4 shrink-0">
+            {customer && (
+              <span className="inline-flex items-center gap-1.5 text-slate-700 max-w-[160px] sm:max-w-none" title={customer.phone}>
+                <UserCircle2 className="w-4 h-4 text-[#0c4da2] shrink-0" />
+                <strong className="truncate">{customer.fullName}</strong>
+              </span>
+            )}
+            {onLogout && (
+              <button
+                type="button"
+                onClick={onLogout}
+                className="inline-flex items-center gap-1 text-slate-500 hover:text-[#e84e0f] font-semibold cursor-pointer whitespace-nowrap"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                {isVi ? 'Đăng xuất' : 'Log out'}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onOpenModal('bookings')}
-              className="inline-flex items-center gap-1.5 text-[#0c4da2] hover:text-[#e84e0f] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="hidden sm:inline-flex items-center gap-1.5 text-[#0c4da2] hover:text-[#e84e0f] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               {isVi ? 'Tra cứu mã đặt chỗ' : 'Check Booking'}
               {bookingCount > 0 ? ` (${bookingCount})` : ''}

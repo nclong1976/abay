@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import type { CustomerProfile } from '../lib/customerAuth';
 import {
   ArrowLeft,
   ArrowRight,
@@ -49,6 +50,8 @@ interface FlightResultsSectionProps {
   onCloseResults: () => void;
   onCompleteBooking: (record: BookingRecord) => void;
   onProceedToPaymentChat: (payload: ChatRedirectPayload) => void;
+  /** Signed-in customer: pre-fills the contact details. */
+  customer?: CustomerProfile | null;
 }
 
 const PAYMENT_OPTIONS: Array<{
@@ -76,6 +79,7 @@ export const FlightResultsSection: React.FC<FlightResultsSectionProps> = ({
   onCloseResults,
   onCompleteBooking,
   onProceedToPaymentChat,
+  customer,
 }) => {
   const [sortBy, setSortBy] = useState<'price' | 'time'>('price');
   const [expandedFlightId, setExpandedFlightId] = useState<string | null>(null);
@@ -85,8 +89,8 @@ export const FlightResultsSection: React.FC<FlightResultsSectionProps> = ({
   const [checkoutStep, setCheckoutStep] = useState<'passenger' | 'payment'>('passenger');
 
   // Passenger & contact form state
-  const [contactName, setContactName] = useState('');
-  const [contactPhone, setContactPhone] = useState('');
+  const [contactName, setContactName] = useState(customer?.fullName ?? '');
+  const [contactPhone, setContactPhone] = useState(customer?.phone ?? '');
   const [contactEmail, setContactEmail] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethodId>('qr');
   const [selectedBankIndex, setSelectedBankIndex] = useState(0);
