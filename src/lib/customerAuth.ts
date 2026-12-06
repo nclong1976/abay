@@ -11,6 +11,8 @@ export interface CustomerProfile {
   address: string;
   bankAccount: string;
   bankName: string;
+  isFrozen: boolean;
+  frozenReason: string;
 }
 
 export interface RegisterInput {
@@ -81,6 +83,8 @@ interface ProfileRow {
   address: string;
   bank_account: string;
   bank_name: string;
+  is_frozen?: boolean | null;
+  frozen_reason?: string | null;
 }
 
 function mapProfile(r: ProfileRow): CustomerProfile {
@@ -91,13 +95,18 @@ function mapProfile(r: ProfileRow): CustomerProfile {
     address: r.address,
     bankAccount: r.bank_account,
     bankName: r.bank_name,
+    isFrozen: Boolean(r.is_frozen),
+    frozenReason: r.frozen_reason ?? '',
   };
 }
+
+export const FROZEN_MESSAGE =
+  'Tài khoản của Quý khách đang bị đóng băng. Vui lòng liên hệ tổng đài ABAY để được hỗ trợ.';
 
 export async function fetchCustomerProfile(userId: string): Promise<CustomerProfile | null> {
   const { data, error } = await supabase
     .from('customer_profiles')
-    .select('user_id, full_name, phone, address, bank_account, bank_name')
+    .select('*')
     .eq('user_id', userId)
     .maybeSingle();
   if (error || !data) return null;
@@ -106,6 +115,7 @@ export async function fetchCustomerProfile(userId: string): Promise<CustomerProf
 
 function translateAuthError(message: string): string {
   const m = message.toLowerCase();
+  if (m.includes('banned')) return FROZEN_MESSAGE;
   if (m.includes('invalid login credentials')) return 'Số điện thoại hoặc mật khẩu không đúng.';
   if (m.includes('already registered') || m.includes('already exists') || m.includes('duplicate'))
     return 'Số điện thoại này đã được đăng ký. Vui lòng đăng nhập.';
@@ -142,6 +152,10 @@ export async function loginWithPhone(rawPhone: string, password: string): Promis
   if (!profile) {
     await supabase.auth.signOut({ scope: 'local' });
     throw new Error('Không tìm thấy hồ sơ khách hàng của tài khoản này.');
+  }
+  if (profile.isFrozen) {
+    await supabase.auth.signOut({ scope: 'local' });
+    throw new Error(FROZEN_MESSAGE);
   }
   return profile;
 }
@@ -201,19 +215,26 @@ export async function logoutCustomer(): Promise<void> {
 /* ---------- Admin ---------- */
 export interface AdminCustomer extends CustomerProfile {
   createdAt: string;
+  frozenAt: string;
 }
 
-const ADMIN_COLUMNS = 'user_id, full_name, phone, address, bank_account, bank_name, created_at';
+type AdminRow = ProfileRow & { created_at: string; frozen_at?: string | null };
 
-function mapAdminCustomer(r: ProfileRow & { created_at: string }): AdminCustomer {
-  return { ...mapProfile(r), createdAt: r.created_at };
+function mapAdminCustomer(r: AdminRow): AdminCustomer {
+  return { ...mapProfile(r), createdAt: r.created_at, frozenAt: r.frozen_at ?? '' };
+}
+
+function needsMigration(message: string, what: string): Error {
+  if (/function .* does not exist|could not find the function|schema cache|does not exist/i.test(message))
+    return new Error(`Chưa cài đặt ${what}: hãy chạy migration 202612060002_customer_admin_refunds.sql trên Supabase.`);
+  return new Error(message);
 }
 
 /** Every registered customer (admins only, enforced by RLS). */
 export async function fetchAllCustomers(): Promise<AdminCustomer[]> {
   const { data, error } = await supabase
     .from('customer_profiles')
-    .select(ADMIN_COLUMNS)
+    .select('*')
     .order('created_at', { ascending: false })
     .limit(2000);
   if (error) {
@@ -221,26 +242,76 @@ export async function fetchAllCustomers(): Promise<AdminCustomer[]> {
       throw new Error('Chưa có bảng customer_profiles: hãy chạy migration 202612060001_customer_accounts.sql.');
     throw new Error(error.message);
   }
-  return ((data ?? []) as Array<ProfileRow & { created_at: string }>).map(mapAdminCustomer);
+  return ((data ?? []) as AdminRow[]).map(mapAdminCustomer);
 }
 
-export async function updateCustomerProfile(
+export interface CustomerEdit {
+  fullName: string;
+  phone: string;
+  address: string;
+  bankAccount: string;
+  bankName: string;
+}
+
+export function validateCustomerEdit(e: CustomerEdit): string | null {
+  if (e.fullName.trim().length < 2) return 'Vui lòng nhập họ và tên.';
+  if (!isValidVnPhone(normalizePhone(e.phone))) return 'Số điện thoại không hợp lệ.';
+  if (e.address.trim().length < 5) return 'Vui lòng nhập địa chỉ đầy đủ.';
+  if (!/^\d{6,20}$/.test(e.bankAccount.replace(/\s/g, ''))) return 'Số tài khoản chỉ gồm 6–20 chữ số.';
+  if (!e.bankName.trim()) return 'Vui lòng chọn ngân hàng.';
+  return null;
+}
+
+/** Admin edits every field, phone (= login) included. */
+export async function adminUpdateCustomer(userId: string, edit: CustomerEdit): Promise<AdminCustomer> {
+  const invalid = validateCustomerEdit(edit);
+  if (invalid) throw new Error(invalid);
+  const { data, error } = await supabase.rpc('admin_update_customer', {
+    p_user_id: userId,
+    p_full_name: edit.fullName.trim(),
+    p_phone: normalizePhone(edit.phone),
+    p_address: edit.address.trim(),
+    p_bank_account: edit.bankAccount.replace(/\s/g, ''),
+    p_bank_name: edit.bankName.trim(),
+  });
+  if (error || !data) throw needsMigration(error?.message ?? 'Không lưu được thay đổi.', 'chức năng sửa khách hàng');
+  return mapAdminCustomer(data as AdminRow);
+}
+
+export async function adminSetCustomerPassword(userId: string, password: string): Promise<void> {
+  if (password.length < 6) throw new Error('Mật khẩu phải có ít nhất 6 ký tự.');
+  const { error } = await supabase.rpc('admin_set_customer_password', {
+    p_user_id: userId,
+    p_password: password,
+  });
+  if (error) throw needsMigration(error.message, 'chức năng đặt lại mật khẩu');
+}
+
+export async function adminSetCustomerFrozen(
   userId: string,
-  patch: Pick<CustomerProfile, 'fullName' | 'address' | 'bankAccount' | 'bankName'>
+  frozen: boolean,
+  reason = ''
 ): Promise<AdminCustomer> {
-  const fullName = patch.fullName.trim();
-  const address = patch.address.trim();
-  const bankAccount = patch.bankAccount.replace(/\s/g, '');
-  if (fullName.length < 2) throw new Error('Vui lòng nhập họ và tên.');
-  if (address.length < 5) throw new Error('Vui lòng nhập địa chỉ đầy đủ.');
-  if (!/^\d{6,20}$/.test(bankAccount)) throw new Error('Số tài khoản chỉ gồm 6–20 chữ số.');
-  if (!patch.bankName.trim()) throw new Error('Vui lòng chọn ngân hàng.');
-  const { data, error } = await supabase
-    .from('customer_profiles')
-    .update({ full_name: fullName, address, bank_account: bankAccount, bank_name: patch.bankName.trim() })
-    .eq('user_id', userId)
-    .select(ADMIN_COLUMNS)
-    .single();
-  if (error || !data) throw new Error(error?.message ?? 'Không lưu được thay đổi.');
-  return mapAdminCustomer(data as ProfileRow & { created_at: string });
+  const { data, error } = await supabase.rpc('admin_set_customer_frozen', {
+    p_user_id: userId,
+    p_frozen: frozen,
+    p_reason: reason.trim() || null,
+  });
+  if (error || !data) throw needsMigration(error?.message ?? 'Không cập nhật được tài khoản.', 'chức năng đóng băng');
+  return mapAdminCustomer(data as AdminRow);
+}
+
+/** Calls onChange whenever the signed-in customer's own profile row changes. */
+export function subscribeOwnProfile(userId: string, onChange: (p: CustomerProfile) => void): () => void {
+  const channel = supabase
+    .channel(`customer-profile-${userId}`)
+    .on(
+      'postgres_changes',
+      { event: 'UPDATE', schema: 'public', table: 'customer_profiles', filter: `user_id=eq.${userId}` },
+      (payload) => onChange(mapProfile(payload.new as ProfileRow))
+    )
+    .subscribe();
+  return () => {
+    void supabase.removeChannel(channel);
+  };
 }

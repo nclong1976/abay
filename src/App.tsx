@@ -8,6 +8,7 @@ import { HeroSearchSection } from './components/HeroSearchSection';
 import { ActiveModalType, InfoModals } from './components/InfoModals';
 import { ReviewsFaqSection } from './components/ReviewsFaqSection';
 import { ServicePaymentSection } from './components/ServicePaymentSection';
+import { RefundSection } from './components/RefundSection';
 import { DEFAULT_SITE_CONFIG, generateFlightsForSearch } from './data/abayData';
 import {
   AirlineCode,
@@ -235,6 +236,12 @@ export default function App({ customer, onLogout }: AppProps) {
             onOpenModal={(m) => setActiveModal(m)}
             onFocusSearch={() => jumpToSection('book-ticket')}
             onOpenLiveChat={() => setChatOpen(true)}
+          />
+
+          <RefundSection
+            customer={customer}
+            hotline={siteConfig.hotline}
+            localBookings={bookings}
           />
 
           <ReviewsFaqSection lang={lang} hotline={siteConfig.hotline} />

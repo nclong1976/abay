@@ -5,9 +5,11 @@ import { CustomerAuthPage } from './components/CustomerAuthPage';
 import { DEFAULT_SITE_CONFIG } from './data/abayData';
 import {
   CustomerProfile,
+  FROZEN_MESSAGE,
   fetchCustomerProfile,
   isCustomerSession,
   logoutCustomer,
+  subscribeOwnProfile,
 } from './lib/customerAuth';
 import { supabase } from './lib/supabase';
 
@@ -17,6 +19,7 @@ const CHAT_PROFILE_KEY = 'abay_chat_profile_v1';
 export default function CustomerGate() {
   const [checking, setChecking] = useState(true);
   const [customer, setCustomer] = useState<CustomerProfile | null>(null);
+  const [notice, setNotice] = useState('');
 
   const accept = useCallback((profile: CustomerProfile) => {
     try {
@@ -28,6 +31,7 @@ export default function CustomerGate() {
     } catch {
       // ignore storage errors
     }
+    setNotice('');
     setCustomer(profile);
     window.scrollTo({ top: 0 });
   }, []);
@@ -39,7 +43,10 @@ export default function CustomerGate() {
       const profile =
         session && isCustomerSession(session) ? await fetchCustomerProfile(session.user.id) : null;
       if (!active) return;
-      if (profile) accept(profile);
+      if (profile?.isFrozen) {
+        await logoutCustomer();
+        setNotice(FROZEN_MESSAGE);
+      } else if (profile) accept(profile);
       setChecking(false);
     });
     const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
@@ -50,6 +57,21 @@ export default function CustomerGate() {
       sub.subscription.unsubscribe();
     };
   }, [accept]);
+
+  // Kick the customer out as soon as an admin freezes the account; pick up admin edits.
+  const userId = customer?.userId;
+  useEffect(() => {
+    if (!userId) return;
+    return subscribeOwnProfile(userId, (p) => {
+      if (p.isFrozen) {
+        void logoutCustomer();
+        setCustomer(null);
+        setNotice(FROZEN_MESSAGE + (p.frozenReason ? ` Lý do: ${p.frozenReason}` : ''));
+      } else {
+        setCustomer(p);
+      }
+    });
+  }, [userId]);
 
   const handleLogout = useCallback(async () => {
     await logoutCustomer();
@@ -65,7 +87,7 @@ export default function CustomerGate() {
   }
 
   if (!customer) {
-    return <CustomerAuthPage hotline={DEFAULT_SITE_CONFIG.hotline} onAuthenticated={accept} />;
+    return <CustomerAuthPage hotline={DEFAULT_SITE_CONFIG.hotline} notice={notice} onAuthenticated={accept} />;
   }
 
   return <App customer={customer} onLogout={handleLogout} />;

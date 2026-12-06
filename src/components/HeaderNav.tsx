@@ -429,6 +429,15 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
             <li>
               <button
                 type="button"
+                onClick={() => scrollToSection('refund-section')}
+                className="px-3.5 py-2.5 hover:bg-[#0d54a8] transition-colors whitespace-nowrap shrink-0 cursor-pointer border-r border-white/15 text-amber-200"
+              >
+                {isVi ? 'Hoàn tiền' : 'Refunds'}
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
                 onClick={() => onOpenModal('about')}
                 className="px-3.5 py-2.5 hover:bg-[#0d54a8] transition-colors whitespace-nowrap shrink-0 cursor-pointer border-r border-white/15"
               >
@@ -473,6 +482,13 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
                 className="w-full text-left px-3 py-2 rounded hover:bg-[#0d54a8]"
               >
                 {isVi ? 'Hình thức mua vé & Thanh toán' : 'Booking & Payment'}
+              </button>
+              <button
+                type="button"
+                onClick={() => scrollToSection('refund-section')}
+                className="w-full text-left px-3 py-2 rounded hover:bg-[#0d54a8]"
+              >
+                {isVi ? 'Yêu cầu hoàn tiền' : 'Refund request'}
               </button>
               <button
                 type="button"

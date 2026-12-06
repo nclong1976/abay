@@ -26,6 +26,8 @@ import {
 
 interface CustomerAuthPageProps {
   hotline?: string;
+  /** Message shown above the form, e.g. after the account was frozen. */
+  notice?: string;
   onAuthenticated: (profile: CustomerProfile) => void;
 }
 
@@ -87,6 +89,7 @@ const PasswordInput: React.FC<{
 
 export const CustomerAuthPage: React.FC<CustomerAuthPageProps> = ({
   hotline = DEFAULT_HOTLINE,
+  notice = '',
   onAuthenticated,
 }) => {
   const [mode, setMode] = useState<Mode>('login');
@@ -222,6 +225,12 @@ export const CustomerAuthPage: React.FC<CustomerAuthPageProps> = ({
                 </button>
               ))}
             </div>
+
+            {notice && (
+              <div role="alert" className="mt-4 text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                {notice}
+              </div>
+            )}
 
             <div className="mt-5 mb-4">
               <h1 className="text-xl font-extrabold text-slate-800">

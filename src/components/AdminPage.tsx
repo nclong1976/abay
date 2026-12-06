@@ -15,6 +15,7 @@ import {
   Send,
   Settings,
   Trash2,
+  Undo2,
   UserCheck,
   Users,
   X,
@@ -39,6 +40,7 @@ import { baggageWithFee, formatDob } from '../utils/passenger';
 import { BOOKING_STATUSES, BOOKING_STATUS_INFO } from '../utils/bookingStatus';
 import { AdminAccountSettings } from './AdminAccountSettings';
 import { AdminCustomers } from './AdminCustomers';
+import { AdminRefunds } from './AdminRefunds';
 import { supabase } from '../lib/supabase';
 import {
   BookingRow,
@@ -65,7 +67,7 @@ interface AdminPageProps {
   onConfigSaved?: (cfg: SiteConfig) => void;
 }
 
-type AdminTab = 'chat' | 'bookings' | 'customers' | 'website' | 'account';
+type AdminTab = 'chat' | 'bookings' | 'customers' | 'refunds' | 'website' | 'account';
 
 const QUICK_REPLIES = [
   'Xin chào Quý khách! Nhân viên ABAY đang hỗ trợ trực tiếp cho mình ạ.',
@@ -100,6 +102,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
   const [activeTab, setActiveTab] = useState<AdminTab>('chat');
+  const [pendingRefunds, setPendingRefunds] = useState(0);
   const [wsConnected, setWsConnected] = useState(false);
 
   // Live Chat state
@@ -693,6 +696,26 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
             <button
               type="button"
+              onClick={() => setActiveTab('refunds')}
+              className={`flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                activeTab === 'refunds'
+                  ? 'bg-[#1662b8] text-white'
+                  : 'text-blue-100 hover:bg-white/10'
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <Undo2 className="w-4 h-4 shrink-0" />
+                <span>Hoàn tiền</span>
+              </span>
+              {pendingRefunds > 0 && (
+                <span className="px-1.5 py-0.5 rounded bg-[#e84e0f] text-white text-[10px] font-extrabold font-tabular">
+                  {pendingRefunds}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={() => setActiveTab('website')}
               className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                 activeTab === 'website'
@@ -777,7 +800,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 : activeTab === 'bookings'
                   ? 'Quản lý đơn đặt vé máy bay'
                   : activeTab === 'customers'
-                    ? 'Danh sách khách hàng đã đăng ký'
+                    ? 'Quản lý khách hàng đã đăng ký'
+                  : activeTab === 'refunds'
+                    ? 'Xử lý yêu cầu hoàn tiền'
                   : activeTab === 'account'
                     ? 'Cài đặt tài khoản quản trị'
                     : 'Cấu hình nội dung & Tổng đài Website'}
@@ -1331,6 +1356,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         )}
 
         {activeTab === 'customers' && <AdminCustomers bookings={bookings} />}
+
+        <div className={activeTab === 'refunds' ? '' : 'hidden'}>
+          <AdminRefunds onPendingCount={setPendingRefunds} />
+        </div>
 
         {activeTab === 'account' && <AdminAccountSettings />}
 

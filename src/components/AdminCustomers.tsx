@@ -3,6 +3,10 @@ import {
   CheckCircle2,
   ClipboardList,
   Copy,
+  KeyRound,
+  Lock,
+  Snowflake,
+  Unlock,
   Landmark,
   Loader2,
   MapPin,
@@ -18,9 +22,11 @@ import { formatVnd } from '../data/abayData';
 import {
   AdminCustomer,
   VN_BANKS,
+  adminSetCustomerFrozen,
+  adminSetCustomerPassword,
+  adminUpdateCustomer,
   fetchAllCustomers,
   normalizePhone,
-  updateCustomerProfile,
 } from '../lib/customerAuth';
 import type { BookingRecord } from '../types/flight';
 
@@ -56,6 +62,7 @@ export const AdminCustomers: React.FC<AdminCustomersProps> = ({ bookings }) => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
+  const [stateFilter, setStateFilter] = useState<'ALL' | 'ACTIVE' | 'FROZEN'>('ALL');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [copied, setCopied] = useState('');
 
@@ -91,15 +98,18 @@ export const AdminCustomers: React.FC<AdminCustomersProps> = ({ bookings }) => {
   const filtered = useMemo(() => {
     const q = stripAccents(search.trim());
     const qDigits = search.replace(/\D/g, '');
-    if (!q) return customers;
-    return customers.filter(
+    const byState = customers.filter((c) =>
+      stateFilter === 'ALL' ? true : stateFilter === 'FROZEN' ? c.isFrozen : !c.isFrozen
+    );
+    if (!q) return byState;
+    return byState.filter(
       (c) =>
         stripAccents(c.fullName).includes(q) ||
         stripAccents(c.address).includes(q) ||
         stripAccents(c.bankName).includes(q) ||
         (qDigits.length >= 3 && (c.phone.includes(qDigits) || c.bankAccount.includes(qDigits)))
     );
-  }, [customers, search]);
+  }, [customers, search, stateFilter]);
 
   const selected = customers.find((c) => c.userId === selectedId) ?? null;
 
@@ -118,14 +128,11 @@ export const AdminCustomers: React.FC<AdminCustomersProps> = ({ bookings }) => {
   return (
     <div className="p-5 space-y-4">
       {/* Summary */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <StatCard label="Tổng khách hàng" value={customers.length} />
         <StatCard label="Đăng ký hôm nay" value={newToday} />
-        <StatCard
-          label="Khách đã đặt vé"
-          value={customers.filter((c) => bookingsByPhone.has(c.phone)).length}
-          className="col-span-2 sm:col-span-1"
-        />
+        <StatCard label="Khách đã đặt vé" value={customers.filter((c) => bookingsByPhone.has(c.phone)).length} />
+        <StatCard label="Đang đóng băng" value={customers.filter((c) => c.isFrozen).length} />
       </div>
 
       {/* Toolbar */}
@@ -140,6 +147,15 @@ export const AdminCustomers: React.FC<AdminCustomersProps> = ({ bookings }) => {
             className="w-full pl-9 pr-3 py-2 text-xs border border-slate-300 rounded focus:outline-none focus:border-[#0c4da2]"
           />
         </div>
+        <select
+          value={stateFilter}
+          onChange={(e) => setStateFilter(e.target.value as typeof stateFilter)}
+          className="text-xs border border-slate-300 rounded px-3 py-2 bg-white font-medium"
+        >
+          <option value="ALL">Tất cả tài khoản</option>
+          <option value="ACTIVE">Đang hoạt động</option>
+          <option value="FROZEN">Đang đóng băng</option>
+        </select>
         <button
           type="button"
           onClick={() => void load()}
@@ -180,7 +196,9 @@ export const AdminCustomers: React.FC<AdminCustomersProps> = ({ bookings }) => {
                 className="w-full text-left bg-white border border-slate-200 rounded-lg p-3.5 text-xs space-y-1.5 cursor-pointer hover:border-[#0c4da2]"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <strong className="text-sm text-slate-800">{c.fullName}</strong>
+                  <strong className="text-sm text-slate-800">
+                    {c.fullName} <StateBadge frozen={c.isFrozen} />
+                  </strong>
                   <OrderBadge count={bookingsByPhone.get(c.phone)?.length ?? 0} />
                 </div>
                 <div className="font-tabular text-[#0c4da2] font-semibold">{c.phone}</div>
@@ -207,9 +225,11 @@ export const AdminCustomers: React.FC<AdminCustomersProps> = ({ bookings }) => {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filtered.map((c) => (
-                  <tr key={c.userId} className="hover:bg-slate-50/70">
+                  <tr key={c.userId} className={c.isFrozen ? 'bg-sky-50/60' : 'hover:bg-slate-50/70'}>
                     <td className="px-4 py-3">
-                      <div className="font-bold text-slate-800">{c.fullName}</div>
+                      <div className="font-bold text-slate-800">
+                        {c.fullName} <StateBadge frozen={c.isFrozen} />
+                      </div>
                       <a href={`tel:${c.phone}`} className="font-tabular text-[#0c4da2] hover:underline">
                         {c.phone}
                       </a>
@@ -279,6 +299,13 @@ const StatCard: React.FC<{ label: string; value: number; className?: string }> =
   </div>
 );
 
+const StateBadge: React.FC<{ frozen: boolean }> = ({ frozen }) =>
+  frozen ? (
+    <span className="ml-1 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 text-[10px] font-bold align-middle">
+      <Snowflake className="w-3 h-3" /> Đóng băng
+    </span>
+  ) : null;
+
 const OrderBadge: React.FC<{ count: number }> = ({ count }) => (
   <span
     className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap ${
@@ -307,8 +334,9 @@ const CustomerDetailModal: React.FC<{
     setError('');
     setSaving(true);
     try {
-      const updated = await updateCustomerProfile(customer.userId, {
+      const updated = await adminUpdateCustomer(customer.userId, {
         fullName: form.fullName,
+        phone: form.phone,
         address: form.address,
         bankAccount: form.bankAccount,
         bankName: form.bankName,
@@ -347,8 +375,18 @@ const CustomerDetailModal: React.FC<{
                 <input className={input} value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} />
               </label>
               <label className="block space-y-1">
-                <span className="font-semibold text-slate-700">Số điện thoại (không đổi được)</span>
-                <input className={`${input} bg-slate-100 text-slate-500`} value={form.phone} disabled />
+                <span className="font-semibold text-slate-700">Số điện thoại (dùng để đăng nhập)</span>
+                <input
+                  className={`${input} font-tabular`}
+                  inputMode="numeric"
+                  value={form.phone}
+                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                />
+                {normalizePhone(form.phone) !== customer.phone && (
+                  <span className="block text-[11px] text-amber-700">
+                    Khách sẽ phải đăng nhập bằng số mới sau khi lưu.
+                  </span>
+                )}
               </label>
               <label className="block space-y-1">
                 <span className="font-semibold text-slate-700">Địa chỉ</span>
@@ -432,6 +470,10 @@ const CustomerDetailModal: React.FC<{
             </>
           )}
 
+          {!editing && (
+            <AccountActions customer={customer} onSaved={onSaved} />
+          )}
+
           <div className="border-t border-slate-200 pt-4">
             <h4 className="font-bold text-slate-800 mb-2">Đơn hàng đặt bằng số {customer.phone} ({bookings.length})</h4>
             {bookings.length === 0 ? (
@@ -474,3 +516,155 @@ const InfoRow: React.FC<{ icon: React.ReactNode; label: string; value: React.Rea
     </div>
   </div>
 );
+
+const AccountActions: React.FC<{ customer: AdminCustomer; onSaved: (c: AdminCustomer) => void }> = ({
+  customer,
+  onSaved,
+}) => {
+  const [mode, setMode] = useState<'none' | 'password' | 'freeze'>('none');
+  const [password, setPassword] = useState('');
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [done, setDone] = useState('');
+
+  const run = async (fn: () => Promise<void>) => {
+    setError('');
+    setDone('');
+    setBusy(true);
+    try {
+      await fn();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Thao tác thất bại.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const input =
+    'w-full border border-slate-300 rounded px-3 py-2 text-xs focus:outline-none focus:border-[#0c4da2]';
+
+  return (
+    <div className="border-t border-slate-200 pt-4 space-y-3">
+      <h4 className="font-bold text-slate-800">Quản lý tài khoản</h4>
+
+      {customer.isFrozen ? (
+        <div className="rounded-lg bg-sky-50 border border-sky-200 px-3 py-2.5 text-sky-900 space-y-1">
+          <div className="flex items-center gap-1.5 font-bold">
+            <Snowflake className="w-4 h-4" /> Tài khoản đang bị đóng băng
+          </div>
+          {customer.frozenReason && <div>Lý do: {customer.frozenReason}</div>}
+          {customer.frozenAt && (
+            <div className="text-[11px] text-sky-700">Từ {new Date(customer.frozenAt).toLocaleString('vi-VN')}</div>
+          )}
+          <p className="text-[11px] text-sky-700">Khách không thể đăng nhập, đặt vé hay gửi yêu cầu hoàn tiền.</p>
+        </div>
+      ) : (
+        <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2 text-emerald-800 font-semibold">
+          Tài khoản đang hoạt động
+        </div>
+      )}
+
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => setMode(mode === 'password' ? 'none' : 'password')}
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded border border-slate-300 font-semibold hover:bg-slate-50 cursor-pointer"
+        >
+          <KeyRound className="w-3.5 h-3.5" /> Đặt lại mật khẩu
+        </button>
+        {customer.isFrozen ? (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                onSaved(await adminSetCustomerFrozen(customer.userId, false));
+                setDone('Đã mở băng tài khoản.');
+                setMode('none');
+              })
+            }
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-semibold disabled:opacity-60 cursor-pointer"
+          >
+            <Unlock className="w-3.5 h-3.5" /> Mở băng tài khoản
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setMode(mode === 'freeze' ? 'none' : 'freeze')}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded bg-sky-600 hover:bg-sky-700 text-white font-semibold cursor-pointer"
+          >
+            <Lock className="w-3.5 h-3.5" /> Đóng băng tài khoản
+          </button>
+        )}
+      </div>
+
+      {mode === 'password' && (
+        <div className="rounded-lg border border-slate-200 p-3 space-y-2">
+          <input
+            type="text"
+            className={`${input} font-mono`}
+            placeholder="Mật khẩu mới (tối thiểu 6 ký tự)"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+          <p className="text-[11px] text-slate-500">
+            Khách sẽ bị đăng xuất khỏi mọi thiết bị. Hãy báo mật khẩu mới cho khách qua điện thoại.
+          </p>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                await adminSetCustomerPassword(customer.userId, password);
+                setDone('Đã đặt lại mật khẩu.');
+                setPassword('');
+                setMode('none');
+              })
+            }
+            className="px-3 py-2 rounded bg-[#0c4da2] text-white font-semibold disabled:opacity-60 cursor-pointer"
+          >
+            Lưu mật khẩu mới
+          </button>
+        </div>
+      )}
+
+      {mode === 'freeze' && !customer.isFrozen && (
+        <div className="rounded-lg border border-sky-200 bg-sky-50/50 p-3 space-y-2">
+          <textarea
+            rows={2}
+            className={`${input} resize-none bg-white`}
+            placeholder="Lý do đóng băng (khách sẽ thấy lý do này)"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            maxLength={300}
+          />
+          <p className="text-[11px] text-slate-500">
+            Khách bị đăng xuất ngay và không thể đăng nhập cho tới khi được mở băng.
+          </p>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                onSaved(await adminSetCustomerFrozen(customer.userId, true, reason));
+                setDone('Đã đóng băng tài khoản.');
+                setReason('');
+                setMode('none');
+              })
+            }
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded bg-sky-600 text-white font-semibold disabled:opacity-60 cursor-pointer"
+          >
+            {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            Xác nhận đóng băng
+          </button>
+        </div>
+      )}
+
+      {error && <div className="text-red-600 font-semibold bg-red-50 border border-red-200 rounded px-3 py-2">{error}</div>}
+      {done && (
+        <div className="text-emerald-700 font-semibold bg-emerald-50 border border-emerald-200 rounded px-3 py-2">{done}</div>
+      )}
+    </div>
+  );
+};
