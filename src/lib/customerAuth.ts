@@ -127,6 +127,8 @@ function translateAuthError(message: string): string {
     return 'Bạn thao tác quá nhanh, vui lòng thử lại sau ít phút.';
   if (m.includes('database error')) return 'Thông tin đăng ký không hợp lệ, vui lòng kiểm tra lại.';
   if (m.includes('fetch')) return 'Không kết nối được máy chủ, vui lòng kiểm tra mạng.';
+  if (!m.trim() || m === '{}' || m.includes('unexpected') || m.includes('internal server'))
+    return 'Hệ thống đăng nhập đang gặp sự cố, vui lòng thử lại sau hoặc gọi tổng đài ABAY.';
   return message;
 }
 
