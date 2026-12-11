@@ -33,6 +33,25 @@ interface CustomerAuthPageProps {
 
 type Mode = 'login' | 'register';
 
+const REMEMBER_PHONE_KEY = 'abay_remember_phone_v1';
+
+function loadRememberedPhone(): string {
+  try {
+    return localStorage.getItem(REMEMBER_PHONE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function saveRememberedPhone(phone: string | null) {
+  try {
+    if (phone) localStorage.setItem(REMEMBER_PHONE_KEY, phone);
+    else localStorage.removeItem(REMEMBER_PHONE_KEY);
+  } catch {
+    // storage unavailable (private mode): nothing to remember
+  }
+}
+
 const inputBase =
   'w-full rounded-lg border border-slate-300 bg-white pl-10 pr-3 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#0c4da2] focus:ring-2 focus:ring-[#0c4da2]/15 transition';
 
@@ -96,8 +115,9 @@ export const CustomerAuthPage: React.FC<CustomerAuthPageProps> = ({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const [loginPhone, setLoginPhone] = useState('');
+  const [loginPhone, setLoginPhone] = useState(loadRememberedPhone);
   const [loginPassword, setLoginPassword] = useState('');
+  const [rememberPhone, setRememberPhone] = useState(true);
 
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
@@ -118,7 +138,9 @@ export const CustomerAuthPage: React.FC<CustomerAuthPageProps> = ({
     setError('');
     setBusy(true);
     try {
-      onAuthenticated(await loginWithPhone(loginPhone, loginPassword));
+      const profile = await loginWithPhone(loginPhone, loginPassword);
+      saveRememberedPhone(rememberPhone ? profile.phone : null);
+      onAuthenticated(profile);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Đăng nhập thất bại.');
     } finally {
@@ -136,7 +158,9 @@ export const CustomerAuthPage: React.FC<CustomerAuthPageProps> = ({
     setError('');
     setBusy(true);
     try {
-      onAuthenticated(await registerCustomer(input));
+      const profile = await registerCustomer(input);
+      saveRememberedPhone(profile.phone); // pre-fill the login form next time
+      onAuthenticated(profile);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Đăng ký thất bại.');
     } finally {
@@ -248,9 +272,10 @@ export const CustomerAuthPage: React.FC<CustomerAuthPageProps> = ({
                 <Field label="Số điện thoại" icon={<Phone className="w-4 h-4" />} htmlFor="login-phone">
                   <input
                     id="login-phone"
+                    name="username"
                     type="tel"
                     inputMode="numeric"
-                    autoComplete="tel"
+                    autoComplete="username"
                     value={loginPhone}
                     onChange={(e) => setLoginPhone(e.target.value)}
                     placeholder="VD: 0912 345 678"
@@ -268,11 +293,22 @@ export const CustomerAuthPage: React.FC<CustomerAuthPageProps> = ({
                   />
                 </Field>
 
-                <div className="text-right text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <label className="inline-flex items-center gap-2 text-slate-600 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={rememberPhone}
+                      onChange={(e) => setRememberPhone(e.target.checked)}
+                      className="w-4 h-4 accent-[#0c4da2]"
+                    />
+                    Ghi nhớ số điện thoại
+                  </label>
+                  <span>
                   <span className="text-slate-500">Quên mật khẩu? Gọi </span>
                   <a href={`tel:${cleanTel}`} className="font-semibold text-[#0c4da2] hover:underline">
                     {hotline}
                   </a>
+                  </span>
                 </div>
 
                 {error && <ErrorBox message={error} />}
@@ -310,7 +346,7 @@ export const CustomerAuthPage: React.FC<CustomerAuthPageProps> = ({
                     id="reg-phone"
                     type="tel"
                     inputMode="numeric"
-                    autoComplete="tel"
+                    autoComplete="username"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="Dùng để đăng nhập"
