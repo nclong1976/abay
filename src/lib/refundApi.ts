@@ -77,10 +77,39 @@ function friendly(message: string): string {
 }
 
 /* ---------- Customer ---------- */
-export async function fetchMyBookings(phone: string): Promise<BookingRecord[]> {
-  const { data, error } = await supabase.rpc('lookup_bookings', { q: phone });
-  if (error || !Array.isArray(data)) return [];
-  return (data as BookingRow[]).map(mapBooking);
+/** Orders placed while signed in to this account, plus older ones placed with its phone. */
+export async function fetchMyBookings(userId: string, phone: string): Promise<BookingRecord[]> {
+  const [own, byPhone] = await Promise.all([
+    supabase
+      .from('bookings')
+      .select('*')
+      .eq('customer_user_id', userId)
+      .order('created_at', { ascending: false })
+      .limit(100),
+    supabase.rpc('lookup_bookings', { q: phone }),
+  ]);
+  const rows = [
+    ...(Array.isArray(own.data) ? (own.data as BookingRow[]) : []),
+    ...(Array.isArray(byPhone.data) ? (byPhone.data as BookingRow[]) : []),
+  ];
+  const map = new Map<string, BookingRecord>();
+  for (const r of rows) map.set(r.booking_code, mapBooking(r));
+  return [...map.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+/** Pushes new orders and status changes of the customer's own orders. */
+export function subscribeMyBookings(userId: string, onChange: () => void): () => void {
+  const channel = supabase
+    .channel(`my-bookings-${userId}-${Math.random().toString(36).slice(2)}`)
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'bookings', filter: `customer_user_id=eq.${userId}` },
+      () => onChange()
+    )
+    .subscribe();
+  return () => {
+    void supabase.removeChannel(channel);
+  };
 }
 
 export async function fetchMyRefunds(userId: string): Promise<RefundRequest[]> {

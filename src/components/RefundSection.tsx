@@ -18,8 +18,10 @@ import {
   createRefundRequest,
   fetchMyBookings,
   fetchMyRefunds,
+  subscribeMyBookings,
   subscribeRefunds,
 } from '../lib/refundApi';
+import { normalizePhone } from '../lib/customerAuth';
 import type { BookingRecord } from '../types/flight';
 import { statusInfo } from '../utils/bookingStatus';
 
@@ -63,6 +65,7 @@ export const RefundSection: React.FC<RefundSectionProps> = ({ customer, hotline,
   const [loadError, setLoadError] = useState('');
 
   const [bookingCode, setBookingCode] = useState('');
+  const [manualEntry, setManualEntry] = useState(false);
   const [reasonType, setReasonType] = useState(REASONS[0]);
   const [detail, setDetail] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -73,7 +76,7 @@ export const RefundSection: React.FC<RefundSectionProps> = ({ customer, hotline,
     setLoading(true);
     setLoadError('');
     const [b, r] = await Promise.allSettled([
-      fetchMyBookings(customer.phone),
+      fetchMyBookings(customer.userId, customer.phone),
       fetchMyRefunds(customer.userId),
     ]);
     if (b.status === 'fulfilled') setServerBookings(b.value);
@@ -81,6 +84,25 @@ export const RefundSection: React.FC<RefundSectionProps> = ({ customer, hotline,
     else setLoadError(r.reason instanceof Error ? r.reason.message : 'Không tải được yêu cầu hoàn tiền.');
     setLoading(false);
   }, [customer.phone, customer.userId]);
+
+  // Orders: refetch quietly when one is placed or its status changes.
+  const reloadBookings = useCallback(() => {
+    void fetchMyBookings(customer.userId, customer.phone).then(setServerBookings).catch(() => {});
+  }, [customer.userId, customer.phone]);
+
+  useEffect(() => subscribeMyBookings(customer.userId, reloadBookings), [customer.userId, reloadBookings]);
+
+  useEffect(() => {
+    if (localBookings.length === 0) return;
+    const t = window.setTimeout(reloadBookings, 1200);
+    return () => window.clearTimeout(t);
+  }, [localBookings.length, reloadBookings]);
+
+  useEffect(() => {
+    const onFocus = () => reloadBookings();
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [reloadBookings]);
 
   useEffect(() => {
     void load();
@@ -97,14 +119,27 @@ export const RefundSection: React.FC<RefundSectionProps> = ({ customer, hotline,
 
   const bookings = useMemo(() => {
     const map = new Map<string, BookingRecord>();
-    for (const b of [...localBookings, ...serverBookings]) map.set(b.bookingCode, { ...map.get(b.bookingCode), ...b });
+    // Orders kept in this browser are only shown when placed with the account's phone;
+    // the server list (account + phone) is authoritative and overrides them.
+    const local = localBookings.filter((b) => normalizePhone(b.contactPhone || '') === customer.phone);
+    for (const b of [...local, ...serverBookings]) map.set(b.bookingCode, { ...map.get(b.bookingCode), ...b });
     return [...map.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  }, [localBookings, serverBookings]);
+  }, [localBookings, serverBookings, customer.phone]);
 
   const openCodes = useMemo(
     () => new Set(refunds.filter((r) => r.status === 'Chờ xử lý' || r.status === 'Đang xử lý').map((r) => r.bookingCode)),
     [refunds]
   );
+
+  const eligible = useMemo(() => bookings.filter((b) => !openCodes.has(b.bookingCode)), [bookings, openCodes]);
+
+  // Pre-select the newest order that can still be refunded; keep the customer's own choice.
+  useEffect(() => {
+    if (manualEntry) return;
+    const current = bookingCode.trim().toUpperCase();
+    if (current && eligible.some((b) => b.bookingCode === current)) return;
+    setBookingCode(eligible[0]?.bookingCode ?? '');
+  }, [eligible, manualEntry, bookingCode]);
 
   const selectedBooking = bookings.find((b) => b.bookingCode === bookingCode.trim().toUpperCase());
 
@@ -124,6 +159,7 @@ export const RefundSection: React.FC<RefundSectionProps> = ({ customer, hotline,
       setRefunds((prev) => [created, ...prev.filter((r) => r.id !== created.id)]);
       setSuccess(`Đã gửi yêu cầu hoàn tiền cho đơn #${created.bookingCode}. ABAY sẽ xử lý trong 1–3 ngày làm việc.`);
       setBookingCode('');
+      setManualEntry(false);
       setDetail('');
       setReasonType(REASONS[0]);
     } catch (err) {
@@ -178,33 +214,84 @@ export const RefundSection: React.FC<RefundSectionProps> = ({ customer, hotline,
         <form onSubmit={handleSubmit} className="border border-slate-200 rounded-lg p-5 space-y-4" noValidate>
           <h4 className="font-bold text-slate-800">Tạo yêu cầu hoàn tiền</h4>
 
-          <label className="block space-y-1">
-            <span className="text-xs font-semibold text-slate-700">
-              Đơn hàng cần hoàn tiền <span className="text-[#e84e0f]">*</span>
-            </span>
-            {bookings.length > 0 ? (
-              <select value={bookingCode} onChange={(e) => setBookingCode(e.target.value)} className={`${field} cursor-pointer`}>
-                <option value="">— Chọn đơn hàng của bạn —</option>
+          <div className="space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="refund-booking" className="text-xs font-semibold text-slate-700">
+                Đơn hàng cần hoàn tiền <span className="text-[#e84e0f]">*</span>
+              </label>
+              {bookings.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setManualEntry((v) => !v);
+                    setBookingCode('');
+                  }}
+                  className="text-[11px] font-semibold text-[#0c4da2] hover:underline cursor-pointer"
+                >
+                  {manualEntry ? 'Chọn từ danh sách đơn' : 'Nhập mã đơn khác'}
+                </button>
+              )}
+            </div>
+
+            {loading && bookings.length === 0 ? (
+              <div className={`${field} flex items-center gap-2 text-slate-400`}>
+                <Loader2 className="w-4 h-4 animate-spin" /> Đang tải đơn hàng của bạn...
+              </div>
+            ) : bookings.length > 0 && !manualEntry ? (
+              <select
+                id="refund-booking"
+                value={bookingCode}
+                onChange={(e) => setBookingCode(e.target.value)}
+                className={`${field} cursor-pointer`}
+              >
+                {eligible.length === 0 && <option value="">Tất cả đơn đều đang được hoàn tiền</option>}
                 {bookings.map((b) => (
                   <option key={b.bookingCode} value={b.bookingCode} disabled={openCodes.has(b.bookingCode)}>
                     #{b.bookingCode} · {b.search?.fromCode}→{b.search?.toCode} · {formatVnd(b.totalAmount)}
-                    {openCodes.has(b.bookingCode) ? ' (đang hoàn tiền)' : ''}
+                    {openCodes.has(b.bookingCode) ? ' (đang hoàn tiền)' : ` · ${statusInfo(b.status).label}`}
                   </option>
                 ))}
               </select>
+            ) : bookings.length === 0 && !manualEntry ? (
+              <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-3 text-xs text-slate-600 space-y-2">
+                <p>
+                  Tài khoản của bạn chưa có đơn đặt vé nào. Đơn hàng sẽ <strong>tự động hiện ở đây</strong> ngay
+                  sau khi bạn đặt vé.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      document.getElementById('book-ticket')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                    }
+                    className="px-3 py-1.5 rounded bg-[#0c4da2] text-white font-semibold cursor-pointer"
+                  >
+                    Đặt vé ngay
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setManualEntry(true)}
+                    className="px-3 py-1.5 rounded border border-slate-300 bg-white font-semibold cursor-pointer"
+                  >
+                    Tôi có mã đơn
+                  </button>
+                </div>
+              </div>
             ) : (
               <input
+                id="refund-booking"
                 type="text"
                 value={bookingCode}
                 onChange={(e) => setBookingCode(e.target.value.toUpperCase())}
                 placeholder="Nhập mã đơn, VD: ABAY123456"
                 className={`${field} font-mono`}
+                autoFocus
               />
             )}
             <span className="block text-[11px] text-slate-400">
-              Chỉ các đơn đặt bằng số điện thoại {customer.phone} mới được hoàn tiền về tài khoản này.
+              Danh sách tự cập nhật theo các đơn bạn đặt khi đăng nhập và các đơn đặt bằng số {customer.phone}.
             </span>
-          </label>
+          </div>
 
           {selectedBooking && (
             <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2.5 text-xs grid grid-cols-2 gap-y-1">
