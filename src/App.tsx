@@ -9,6 +9,7 @@ import { ActiveModalType, InfoModals } from './components/InfoModals';
 import { ReviewsFaqSection } from './components/ReviewsFaqSection';
 import { ServicePaymentSection } from './components/ServicePaymentSection';
 import { RefundSection } from './components/RefundSection';
+import { CustomerProfileModal } from './components/CustomerProfileModal';
 import { DEFAULT_SITE_CONFIG, generateFlightsForSearch } from './data/abayData';
 import {
   AirlineCode,
@@ -29,9 +30,11 @@ const STORAGE_KEY = 'abay_demo_bookings_v1';
 interface AppProps {
   customer: CustomerProfile;
   onLogout: () => void;
+  onCustomerUpdated: (p: CustomerProfile) => void;
 }
 
-export default function App({ customer, onLogout }: AppProps) {
+export default function App({ customer, onLogout, onCustomerUpdated }: AppProps) {
+  const [profileOpen, setProfileOpen] = useState(false);
   const [lang, setLang] = useState<Language>('vi');
   const [siteConfig, setSiteConfig] = useState<SiteConfig>(DEFAULT_SITE_CONFIG);
   const [chatOpen, setChatOpen] = useState(false);
@@ -197,6 +200,7 @@ export default function App({ customer, onLogout }: AppProps) {
         bookingCount={bookings.length}
         customer={customer}
         onLogout={onLogout}
+        onOpenProfile={() => setProfileOpen(true)}
       />
 
       <main className="flex-1">
@@ -288,6 +292,27 @@ export default function App({ customer, onLogout }: AppProps) {
             return changed ? next : prev;
           })
         }
+      />
+
+      <CustomerProfileModal
+        isOpen={profileOpen}
+        customer={customer}
+        hotline={siteConfig.hotline}
+        bookingCount={bookings.length}
+        onClose={() => setProfileOpen(false)}
+        onUpdated={onCustomerUpdated}
+        onLogout={() => {
+          setProfileOpen(false);
+          onLogout();
+        }}
+        onOpenBookings={() => {
+          setProfileOpen(false);
+          setActiveModal('bookings');
+        }}
+        onGoToRefunds={() => {
+          setProfileOpen(false);
+          window.setTimeout(() => jumpToSection('refund-section'), 50);
+        }}
       />
 
       <CustomerChatWidget

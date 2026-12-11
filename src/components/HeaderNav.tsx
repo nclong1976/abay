@@ -22,6 +22,7 @@ interface HeaderNavProps {
   bookingCount: number;
   customer?: CustomerProfile | null;
   onLogout?: () => void;
+  onOpenProfile?: () => void;
 }
 
 const DOMESTIC_LINKS = [
@@ -70,6 +71,7 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
   bookingCount,
   customer,
   onLogout,
+  onOpenProfile,
 }) => {
   const [openDropdown, setOpenDropdown] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -98,10 +100,15 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
           </h1>
           <div className="flex items-center gap-3 sm:gap-4 shrink-0">
             {customer && (
-              <span className="inline-flex items-center gap-1.5 text-slate-700 max-w-[160px] sm:max-w-none" title={customer.phone}>
+              <button
+                type="button"
+                onClick={onOpenProfile}
+                className="inline-flex items-center gap-1.5 text-slate-700 hover:text-[#0c4da2] max-w-[160px] sm:max-w-none rounded px-1 -mx-1 hover:bg-blue-50 cursor-pointer"
+                title={isVi ? 'Xem thông tin cá nhân' : 'View my profile'}
+              >
                 <UserCircle2 className="w-4 h-4 text-[#0c4da2] shrink-0" />
-                <strong className="truncate">{customer.fullName}</strong>
-              </span>
+                <strong className="truncate underline-offset-2 hover:underline">{customer.fullName}</strong>
+              </button>
             )}
             {onLogout && (
               <button
