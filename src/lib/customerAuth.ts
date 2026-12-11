@@ -13,6 +13,8 @@ export interface CustomerProfile {
   bankName: string;
   isFrozen: boolean;
   frozenReason: string;
+  /** When the account was registered (ISO). */
+  createdAt?: string;
 }
 
 export interface RegisterInput {
@@ -85,6 +87,7 @@ interface ProfileRow {
   bank_name: string;
   is_frozen?: boolean | null;
   frozen_reason?: string | null;
+  created_at?: string;
 }
 
 function mapProfile(r: ProfileRow): CustomerProfile {
@@ -97,6 +100,7 @@ function mapProfile(r: ProfileRow): CustomerProfile {
     bankName: r.bank_name,
     isFrozen: Boolean(r.is_frozen),
     frozenReason: r.frozen_reason ?? '',
+    createdAt: r.created_at,
   };
 }
 
@@ -316,4 +320,44 @@ export function subscribeOwnProfile(userId: string, onChange: (p: CustomerProfil
   return () => {
     void supabase.removeChannel(channel);
   };
+}
+
+/* ---------- Customer: own profile ---------- */
+export type OwnProfileEdit = Pick<CustomerProfile, 'fullName' | 'address' | 'bankAccount' | 'bankName'>;
+
+/** The customer edits their own details. The phone (login) can only be changed by ABAY. */
+export async function updateOwnProfile(userId: string, edit: OwnProfileEdit): Promise<CustomerProfile> {
+  const fullName = edit.fullName.trim();
+  const address = edit.address.trim();
+  const bankAccount = edit.bankAccount.replace(/\s/g, '');
+  const bankName = edit.bankName.trim();
+  if (fullName.length < 2) throw new Error('Vui lòng nhập họ và tên.');
+  if (address.length < 5) throw new Error('Vui lòng nhập địa chỉ đầy đủ.');
+  if (!/^\d{6,20}$/.test(bankAccount)) throw new Error('Số tài khoản chỉ gồm 6–20 chữ số.');
+  if (!bankName) throw new Error('Vui lòng chọn ngân hàng.');
+  const { data, error } = await supabase
+    .from('customer_profiles')
+    .update({ full_name: fullName.slice(0, 80), address: address.slice(0, 200), bank_account: bankAccount, bank_name: bankName })
+    .eq('user_id', userId)
+    .select('*')
+    .single();
+  if (error || !data) throw new Error(error?.message ?? 'Không lưu được thông tin, vui lòng thử lại.');
+  return mapProfile(data as ProfileRow);
+}
+
+/** Changes the password after checking the current one. */
+export async function changeOwnPassword(phone: string, current: string, next: string): Promise<void> {
+  if (!current) throw new Error('Vui lòng nhập mật khẩu hiện tại.');
+  if (next.length < 6) throw new Error('Mật khẩu mới phải có ít nhất 6 ký tự.');
+  if (next === current) throw new Error('Mật khẩu mới phải khác mật khẩu hiện tại.');
+  const check = await supabase.auth.signInWithPassword({ email: phoneToEmail(phone), password: current });
+  if (check.error) {
+    throw new Error(
+      check.error.message.toLowerCase().includes('invalid login credentials')
+        ? 'Mật khẩu hiện tại không đúng.'
+        : translateAuthError(check.error.message)
+    );
+  }
+  const { error } = await supabase.auth.updateUser({ password: next });
+  if (error) throw new Error(translateAuthError(error.message));
 }

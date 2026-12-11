@@ -90,5 +90,5 @@ export default function CustomerGate() {
     return <CustomerAuthPage hotline={DEFAULT_SITE_CONFIG.hotline} notice={notice} onAuthenticated={accept} />;
   }
 
-  return <App customer={customer} onLogout={handleLogout} />;
+  return <App customer={customer} onLogout={handleLogout} onCustomerUpdated={setCustomer} />;
 }
