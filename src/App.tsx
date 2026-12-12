@@ -300,7 +300,6 @@ export default function App({ customer, onLogout, onCustomerUpdated }: AppProps)
         hotline={siteConfig.hotline}
         bookingCount={bookings.length}
         onClose={() => setProfileOpen(false)}
-        onUpdated={onCustomerUpdated}
         onLogout={() => {
           setProfileOpen(false);
           onLogout();
